@@ -629,35 +629,45 @@ function dlHTML(){
   const ho=rows.some(r=>r.isOrder),hs=rows.some(r=>!r.isOrder);
   const items=buildItems(brand);
   const brandLine=tmpl.s1_brand.replace('{brand}',brand.name);
-  const fHdrs=brand.fees.map(f=>`<th>${esc(f.name)}</th>`).join('');
-  const sth=hs?'<th rowspan="2">공장판매가(표준품)</th>':'';
-  const oth=ho?`<th rowspan="2">공장판매가(주문품=표준품×${brand.order}%)</th>`:'';
+  // 다른 시스템(ERP 등)에 HTML로 삽입될 때 <style>의 전역 선택자(*, body, table, th, td)가
+  // 삽입 대상 페이지의 기존 표(예: 결재란)까지 덮어써 정렬이 깨지므로, 인라인 스타일만 사용한다.
+  const baseTd='border:.5pt solid #999;padding:4px 5pt;text-align:center;font-size:8.5pt;white-space:nowrap';
+  const baseTh=`${baseTd};font-weight:bold;background:#f4f4f4`;
+  const grpTh=`${baseTd};font-weight:bold;${p.hg}`;
+  const hlTd=`${baseTd};background:#e8f5ef;font-weight:bold`;
+  const hl2Td=`${baseTd};background:#fef2d8;font-weight:bold`;
+  const grayTd=`${baseTd};color:#aaa`;
+  const fHdrs=brand.fees.map(f=>`<th style="${grpTh}">${esc(f.name)}</th>`).join('');
+  const sth=hs?`<th rowspan="2" style="${baseTh}">공장판매가(표준품)</th>`:'';
+  const oth=ho?`<th rowspan="2" style="${baseTh}">공장판매가(주문품=표준품×${brand.order}%)</th>`:'';
   const trs=rows.map(r=>{
     const c=calc(r,brand);
-    const fTds=c.feeAmts.map(f=>`<td>${fmt(f.amt)}</td>`).join('');
-    const st=hs?(r.isOrder?`<td style="color:#aaa">-</td>`:`<td class="hl">${fmt(c.cp)}</td>`):'';
-    const ot=ho?(r.isOrder?`<td class="hl2">${c.op?fmt(c.op):'-'}</td>`:`<td style="color:#aaa">-</td>`):'';
-    return `<tr><td>${esc(r.code)}</td><td>${esc(r.color)}</td><td>${esc(r.name)}</td><td>${fmt(r.material)}</td><td>${fmt(r.labor)}</td><td>${fmt(c.mc)}</td><td>${fmt(c.fm)}</td>${fTds}<td>${fmt(c.mt)}</td>${st}${ot}<td>${r.isOrder?'주문품':'표준품'}</td></tr>`;
+    const fTds=c.feeAmts.map(f=>`<td style="${baseTd}">${fmt(f.amt)}</td>`).join('');
+    const st=hs?(r.isOrder?`<td style="${grayTd}">-</td>`:`<td style="${hlTd}">${fmt(c.cp)}</td>`):'';
+    const ot=ho?(r.isOrder?`<td style="${hl2Td}">${c.op?fmt(c.op):'-'}</td>`:`<td style="${grayTd}">-</td>`):'';
+    return `<tr><td style="${baseTd}">${esc(r.code)}</td><td style="${baseTd}">${esc(r.color)}</td><td style="${baseTd}">${esc(r.name)}</td><td style="${baseTd}">${fmt(r.material)}</td><td style="${baseTd}">${fmt(r.labor)}</td><td style="${baseTd}">${fmt(c.mc)}</td><td style="${baseTd}">${fmt(c.fm)}</td>${fTds}<td style="${baseTd}">${fmt(c.mt)}</td>${st}${ot}<td style="${baseTd}">${r.isOrder?'주문품':'표준품'}</td></tr>`;
   }).join('');
   const html=`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">
 <title>공장판매가 산출 — ${esc(brand.name)}</title>
-<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'맑은 고딕','Apple SD Gothic Neo',sans-serif;font-size:10pt;color:#111}b{font-size:10pt}.bracket{font-size:9pt;color:#666;font-style:italic}table{border-collapse:collapse;width:100%;margin-top:6px}th,td{border:.5pt solid #999;padding:4px 5pt;text-align:center;font-size:8.5pt;white-space:nowrap}th{font-weight:bold;background:#f4f4f4}.grp{${p.hg}}.hl{background:#e8f5ef;font-weight:bold}.hl2{background:#fef2d8;font-weight:bold}</style></head><body>
-<b>${esc(tmpl.s1_title)}</b><br>
+</head><body style="margin:0;padding:0">
+<div style="font-family:'맑은 고딕','Apple SD Gothic Neo',sans-serif;font-size:10pt;color:#111">
+<b style="font-size:10pt">${esc(tmpl.s1_title)}</b><br>
 - <strong>${esc(brandLine)}</strong><br>
 - ${esc(tmpl.s1_docnum)} ${esc(d)} &nbsp; 작성일: ${now}<br><br>
-<b>${esc(tmpl.s2_title)}</b><br>
+<b style="font-size:10pt">${esc(tmpl.s2_title)}</b><br>
 - ${esc(tmpl.s2_formula)}<br>
-<span class="bracket">${esc(tmpl.s2_items_label)}</span><br>
+<span style="font-size:9pt;color:#666;font-style:italic">${esc(tmpl.s2_items_label)}</span><br>
 ${items.map((t,i)=>`${i+1}) ${esc(t)}<br>`).join('')}
 - ${esc(tmpl.s2_amount_rule)}<br><br>
-<b>${esc(tmpl.s3_title)}</b> <span style="font-size:8.5pt;color:#555">${esc(tmpl.s3_unit)}</span>
-<table><thead><tr>
-<th rowspan="2">단품코드</th><th rowspan="2">색상</th><th rowspan="2">단품명칭</th>
-<th rowspan="2">재료비</th><th rowspan="2">노무비</th>
-<th colspan="${gs}" class="grp">일반관리비</th>
-${sth}${oth}<th rowspan="2">구분</th>
-</tr><tr><th class="grp">제조경비</th><th class="grp">공장마진</th>${fHdrs}<th class="grp">합계</th></tr></thead>
-<tbody>${trs}</tbody></table></body></html>`;
+<b style="font-size:10pt">${esc(tmpl.s3_title)}</b> <span style="font-size:8.5pt;color:#555">${esc(tmpl.s3_unit)}</span>
+<table style="border-collapse:collapse;width:100%;margin-top:6px"><thead><tr>
+<th rowspan="2" style="${baseTh}">단품코드</th><th rowspan="2" style="${baseTh}">색상</th><th rowspan="2" style="${baseTh}">단품명칭</th>
+<th rowspan="2" style="${baseTh}">재료비</th><th rowspan="2" style="${baseTh}">노무비</th>
+<th colspan="${gs}" style="${grpTh}">일반관리비</th>
+${sth}${oth}<th rowspan="2" style="${baseTh}">구분</th>
+</tr><tr><th style="${grpTh}">제조경비</th><th style="${grpTh}">공장마진</th>${fHdrs}<th style="${grpTh}">합계</th></tr></thead>
+<tbody>${trs}</tbody></table>
+</div></body></html>`;
   const blob=new Blob([html],{type:'text/html;charset=utf-8'});
   const url=URL.createObjectURL(blob);const a=document.createElement('a');
   a.href=url;a.download=`공장판매가산출_${brand.name}_${d}.html`;a.click();
