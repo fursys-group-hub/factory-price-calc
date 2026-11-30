@@ -1,5 +1,5 @@
 # 정적 웹페이지(index.html)를 사내 서버에서 보여주기 위한 표준 Dockerfile
-FROM nginx:1.27-alpine
+FROM nginx:alpine
 
 # 정적 파일을 nginx 기본 웹 루트로 복사
 COPY index.html /usr/share/nginx/html/
