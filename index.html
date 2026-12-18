@@ -72,7 +72,7 @@ body{font-family:'Pretendard','Apple SD Gothic Neo','맑은 고딕',sans-serif;f
 .save-toast.show{opacity:1}
 
 /* ── 본문 ── */
-.container{max-width:1100px;margin:0 auto;padding:20px 24px 48px}
+.container{max-width:1240px;margin:0 auto;padding:20px 24px 48px}
 .topbar{display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
 .doc-field{display:flex;align-items:center;gap:6px;flex:1;min-width:200px}
 .doc-field label{font-size:12px;color:#888;white-space:nowrap;font-weight:500}
@@ -123,6 +123,27 @@ tbody tr:hover td{background:#fafaf8}
 .btn-p:hover{background:#0F6E56}
 .btn-g{background:none;border-color:transparent;color:#999;font-size:12px}
 .btn-g:hover{color:#333}
+
+/* ── 조회·점검 ── */
+.view-tabs{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid #e5e5e0}
+.view-tabs button{font:inherit;font-size:13px;font-weight:500;padding:9px 16px;border:none;background:none;color:#777;cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent;margin-bottom:-1px}
+.view-tabs button.v-act{color:#085041;border-bottom-color:#1D9E75;font-weight:600}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.bar input,.bar select,.fee-base,.cell-i{font:inherit;font-size:13px;padding:7px 10px;border:1px solid #ddd;border-radius:8px;background:#fff;color:#1a1a1a;outline:none}
+.bar input{width:170px}.bar input:focus,.cell-i:focus{border-color:#1D9E75}
+.fee-base{font-size:12px;padding:5px 6px;border-radius:6px}
+.bar label{font-size:12px;color:#666;display:flex;align-items:center;gap:5px}.bar label input{width:auto}
+.note{font-size:12px;color:#777}.note.bad{color:#c33a39}
+.panel{background:#fff;border:1px solid #e5e5e0;border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.panel .bar:last-child{margin-bottom:0}.bar b{font-size:13px;min-width:52px}
+td.l{text-align:left;max-width:280px;overflow:hidden;text-overflow:ellipsis}td.r{text-align:right;font-variant-numeric:tabular-nums}
+.cell-i{width:84px;padding:4px 6px;font-size:12px;border-radius:6px;text-align:right}
+.st{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#f0f0f0;color:#777}
+.st.add{background:#E1F5EE;color:#085041}.st.del{background:#fcebeb;color:#a32d2c}.st.chg{background:#FAEEDA;color:#633806}
+.up{color:#a32d2c}.dn{color:#185FA5}
+tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gone td:last-child{text-decoration:none}
+.x{font-size:11px;padding:3px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#777;cursor:pointer}
+.link{border:none;background:none;color:#0F6E56;cursor:pointer;font:inherit;font-size:12px;text-decoration:underline}
 
 @media(max-width:700px){
   .container{padding:12px 12px 32px}
@@ -194,11 +215,21 @@ tbody tr:hover td{background:#fafaf8}
 </div>
 
 <div class="container">
+  <div class="view-tabs" id="viewTabs">
+    <button class="v-act" data-v="calc">공장판매가 산출</button>
+    <button data-v="audit">등록가 점검</button>
+    <button data-v="cmp">주문품 비교</button>
+  </div>
   <div class="topbar">
-    <div class="doc-field"><label>문서번호</label><input id="docNum" value="R202604-00020"></div>
+    <div class="doc-field" id="docField"><label>문서번호</label><input id="docNum" value="R202604-00020"></div>
     <div class="brand-tabs-wrap" id="brandTabs"></div>
   </div>
+  <div id="viewCalc">
   <div class="doc-header" id="docHeader"></div>
+  <div class="bar">
+    <input id="lkCode" placeholder="단품코드" autocomplete="off"><input id="lkColor" placeholder="색상 (비우면 전체)" autocomplete="off">
+    <button class="btn btn-p" id="lkBtn">원가 불러오기</button><span class="note" id="lkMsg"></span>
+  </div>
   <div class="paste-zone" id="pasteZone"><div class="paste-inner">
     <svg class="paste-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
@@ -209,6 +240,9 @@ tbody tr:hover td{background:#fafaf8}
   </div></div>
   <div class="err-msg" id="errMsg" style="display:none"></div>
   <div id="tableArea"></div>
+  </div>
+  <div id="viewAudit" style="display:none"></div>
+  <div id="viewCmp" style="display:none"></div>
 </div>
 
 
@@ -229,7 +263,7 @@ tbody tr:hover td{background:#fafaf8}
 
 <script>
 /* ── 유틸 ── */
-const ceil100=n=>Math.ceil(n/100)*100,rnd=n=>Math.round(n),fmt=n=>n.toLocaleString('ko-KR');
+const ceil100=n=>Math.ceil(+(n/100).toFixed(6))*100,round100=n=>Math.round(+(n/100).toFixed(6))*100,rnd=n=>Math.round(n),fmt=n=>Math.round(n).toLocaleString('ko-KR');
 const pn=s=>{const n=parseFloat((s||'').replace(/,/g,'').replace(/\s/g,''));return isNaN(n)?0:n;};
 const uid=()=>'id'+Date.now()+Math.random().toString(36).slice(2,5);
 const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -307,7 +341,7 @@ function renderBTabs(){
       style="${isA?`background:${p.bg};color:${p.tx}`:''}">${esc(b.name)}</button>`;
   }).join('');
   c.querySelectorAll('.brand-tab').forEach(btn=>{
-    btn.addEventListener('click',()=>{actId=btn.dataset.id;renderBTabs();renderDocH();renderTable();});
+    btn.addEventListener('click',()=>{actId=btn.dataset.id;renderBTabs();refresh();});
   });
 }
 
@@ -329,6 +363,10 @@ function renderBrandSettings(){
       <input class="fee-ni" type="text" value="${esc(f.name)}" data-bid="${brand.id}" data-fid="${f.id}" placeholder="항목명">
       <input class="fee-ri" type="number" value="${f.rate}" step="0.1" min="0" data-bid="${brand.id}" data-fid="${f.id}">
       <span class="fee-unit">%</span>
+      <select class="fee-base" data-bid="${brand.id}" data-fid="${f.id}" title="수수료를 곱하는 금액">
+        <option value="cost"${feeBase(f)==='cost'?' selected':''}>× 제조원가</option>
+        <option value="price"${feeBase(f)==='price'?' selected':''}>× 공장마진 포함액(100원 올림)</option>
+      </select>
       <button class="fee-del" data-bid="${brand.id}" data-fid="${f.id}">✕</button>
     </div>`).join('');
   const dots=PAL.map((p2,i)=>`
@@ -364,23 +402,26 @@ function renderBrandSettings(){
   });
   [['b_mfg','mfg'],['b_margin','margin'],['b_order','order']].forEach(([id,key])=>{
     document.getElementById(id).addEventListener('input',e=>{
-      const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b[key]=parseFloat(e.target.value)||0;renderDocH();renderTable();}
+      const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b[key]=parseFloat(e.target.value)||0;refresh();}
     });
   });
   document.querySelectorAll('.color-dot').forEach(d=>{
     d.addEventListener('click',()=>{const b=brands.find(b=>b.id===d.dataset.bid);if(b){b.color=parseInt(d.dataset.ci);renderBrandSettings();renderBTabs();renderTable();}});
   });
   document.querySelectorAll('.fee-ni').forEach(i=>{
-    i.addEventListener('input',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);const f=b?.fees.find(f=>f.id===e.target.dataset.fid);if(f){f.name=e.target.value;renderDocH();renderTable();}});
+    i.addEventListener('input',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);const f=b?.fees.find(f=>f.id===e.target.dataset.fid);if(f){f.name=e.target.value;refresh();}});
   });
   document.querySelectorAll('.fee-ri').forEach(i=>{
-    i.addEventListener('input',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);const f=b?.fees.find(f=>f.id===e.target.dataset.fid);if(f){f.rate=parseFloat(e.target.value)||0;renderDocH();renderTable();}});
+    i.addEventListener('input',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);const f=b?.fees.find(f=>f.id===e.target.dataset.fid);if(f){f.rate=parseFloat(e.target.value)||0;refresh();}});
+  });
+  document.querySelectorAll('.fee-base').forEach(i=>{
+    i.addEventListener('change',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);const f=b?.fees.find(f=>f.id===e.target.dataset.fid);if(f){f.base=e.target.value;refresh();}});
   });
   document.querySelectorAll('.fee-del').forEach(btn=>{
-    btn.addEventListener('click',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b.fees=b.fees.filter(f=>f.id!==e.target.dataset.fid);renderBrandSettings();renderDocH();renderTable();}});
+    btn.addEventListener('click',e=>{const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b.fees=b.fees.filter(f=>f.id!==e.target.dataset.fid);renderBrandSettings();refresh();}});
   });
   document.getElementById('addFeeBtn').addEventListener('click',e=>{
-    const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b.fees.push({id:uid(),name:'항목명',rate:1.0});renderBrandSettings();renderDocH();renderTable();}
+    const b=brands.find(b=>b.id===e.target.dataset.bid);if(b){b.fees.push({id:uid(),name:'항목명',rate:1.0});renderBrandSettings();refresh();}
   });
   if(brands.length>1){
     document.getElementById('delBrandBtn').addEventListener('click',e=>{
@@ -425,9 +466,10 @@ function buildItems(brand){
     `제조경비 : 노무비 × ${brand.mfg}`,
     `공장마진 : (재료비 + 노무비 + 제조경비) × ${brand.margin}%`,
   ];
-  brand.fees.forEach(f=>items.push(`${f.name} : (재료비 + 노무비 + 제조경비) × ${f.rate}%`));
+  brand.fees.forEach(f=>items.push(`${f.name} : (재료비 + 노무비 + 제조경비${feeBase(f)==='price'?' + 공장마진, 100원 단위 올림':''}) × ${f.rate}%`));
   let m='제조경비 + 공장마진';if(brand.fees.length>0)m+=' + '+brand.fees.map(f=>f.name).join(' + ');
   items.push(`일반관리비 합계 : ${m}`);items.push(`개발비 : 제품별 직접 입력`);
+  if(rows.some(r=>r.isOrder))items.push(`주문품 : 공장판매가(표준품) × ${+(1+brand.order/100).toFixed(4)} (100원 단위 반올림)`);
   return items;
 }
 function renderDocH(){
@@ -449,13 +491,16 @@ function renderDocH(){
 }
 
 /* ── 계산 ── */
+// 원본 서식과 같은 식. 중간값은 반올림하지 않고 화면에 보일 때만 반올림한다
+// 수수료 기준: 'cost' = 재료비+노무비+제조경비, 'price' = 공장마진까지 더해 100원 올림한 금액
+const feeBase=f=>f.base||(/보관|교차/.test(f.name)?'price':'cost');
 function calc(r,brand){
-  const mc=rnd(r.labor*brand.mfg),b3=r.material+r.labor+mc;
-  const fm=rnd(b3*brand.margin/100);
-  const feeAmts=brand.fees.map(f=>({...f,amt:rnd(b3*f.rate/100)}));
+  const mc=r.labor*brand.mfg,b3=r.material+r.labor+mc;
+  const fm=b3*brand.margin/100,b4=ceil100(b3+fm);
+  const feeAmts=brand.fees.map(f=>({...f,amt:(feeBase(f)==='price'?b4:b3)*f.rate/100}));
   const mt=mc+fm+feeAmts.reduce((s,f)=>s+f.amt,0);
   const cp=ceil100(r.material+r.labor+mt);
-  const op=r.isOrder?ceil100(cp*(1+brand.order/100)):null;
+  const op=r.isOrder?round100(cp*(1+brand.order/100)):null;
   return{mc,fm,feeAmts,mt,cp,op};
 }
 
@@ -484,7 +529,7 @@ function renderTable(){
       <td><div class="tog">
         <span class="${!r.isOrder?'on-s':''}" data-i="${i}" data-v="0">표준품</span>
         <span class="${r.isOrder?'on-o':''}" data-i="${i}" data-v="1">주문품</span>
-      </div></td>
+      </div> <button class="x" data-del="${i}" title="이 줄 빼기">✕</button></td>
     </tr>`;
   }).join('');
   a.innerHTML=`<div class="tbl-wrap"><table><thead>
@@ -499,12 +544,13 @@ function renderTable(){
     <button class="btn btn-g" id="resetBtn">초기화</button>
   </div>`;
   a.querySelectorAll('.tog span').forEach(sp=>{
-    sp.addEventListener('click',e=>{rows[+e.target.dataset.i].isOrder=e.target.dataset.v==='1';renderTable();});
+    sp.addEventListener('click',e=>{rows[+e.target.dataset.i].isOrder=e.target.dataset.v==='1';refresh();});
   });
+  a.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{rows.splice(+b.dataset.del,1);rows.length?refresh():resetRows();}));
   document.getElementById('dlBtn').addEventListener('click',showConfirmModal);
   document.getElementById('resetBtn').addEventListener('click',resetRows);
 }
-function refresh(){renderDocH();renderTable();}
+function refresh(){renderDocH();renderTable();if(view==='audit')renderAudit();if(view==='cmp')renderCmpResult();}
 
 /* ── 파싱 ── */
 function parseTxt(text){
@@ -574,7 +620,7 @@ function showResult(r,src){
   rows=r;document.getElementById('pasteZone').classList.add('has-data');
   const ta=document.getElementById('pasteArea');
   ta.value=`✓ ${r.length}개 품목 인식됨 (${src==='html'?'ERP 문서':'엑셀'}에서 붙여넣기) — 다시 붙여넣으면 교체됩니다`;
-  ta.style.minHeight='24px';document.getElementById('errMsg').style.display='none';renderTable();
+  ta.style.minHeight='24px';document.getElementById('errMsg').style.display='none';refresh();
 }
 function showErr(){
   const e=document.getElementById('errMsg');e.style.display='';
@@ -726,6 +772,233 @@ document.getElementById('modalClose').addEventListener('click',closeModal);
 document.getElementById('modalCancel').addEventListener('click',closeModal);
 document.getElementById('modalConfirm').addEventListener('click',()=>{closeModal();dlHTML();});
 document.getElementById('confirmModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal();});
+
+/* ── 데이터링크 조회 (server.py) ── */
+let view='calc';
+const $=id=>document.getElementById(id);
+const sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0);
+const norm=s=>(s||'').trim().toUpperCase();
+async function api(path,params){
+  let res,j=null;
+  try{res=await fetch(`/api/${path}?`+new URLSearchParams(params||{}));}catch(e){throw Error('조회 서버에 연결하지 못했어요');}
+  try{j=await res.json();}catch(e){throw Error('이 주소에는 조회 서버가 없어요. 표 붙여넣기는 그대로 쓸 수 있어요');}
+  if(!res.ok)throw Error(j.error||`조회 실패 (${res.status})`);
+  return j.rows;
+}
+function say(id,text,bad){const e=$(id);e.textContent=text;e.classList.toggle('bad',!!bad);}
+const signed=n=>`<span class="${n>0.5?'up':n<-0.5?'dn':''}">${n>0.5?'+':''}${fmt(n)}</span>`;
+const isOrd=r=>(r.std||'').includes('주문품');
+const loaded=r=>r&&r.loadedAt?`원가 기준 ${r.loadedAt.replace('T',' ')}`:'';
+const onEnter=(ids,fn)=>ids.forEach(i=>$(i).addEventListener('keydown',e=>{if(e.key==='Enter')fn();}));
+
+function addRow(r){
+  const i=rows.findIndex(x=>x.code===r.code&&x.color===r.color);
+  i<0?rows.push(r):rows[i]=r;
+}
+async function lookup(){
+  const code=norm($('lkCode').value),color=norm($('lkColor').value);
+  if(!code)return say('lkMsg','단품코드를 넣어 주세요',true);
+  say('lkMsg','조회 중…');
+  try{
+    const got=await api('cost',{code,color});
+    if(!got.length)return say('lkMsg','평택 원가가 없는 품목이에요. 단품코드와 색상을 확인해 주세요',true);
+    got.forEach(r=>addRow({code:r.code,color:r.color,name:r.name||'',material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)}));
+    refresh();
+    const np=got.filter(r=>r.noPrice>0).length,nl=got.filter(r=>!r.labor).length;
+    say('lkMsg',`${got.length}개 추가 · ${loaded(got[0])}${np?` · 단가 없는 자재 포함 ${np}개`:''}${nl?` · 노무비 없음 ${nl}개`:''}`,np||nl);
+  }catch(e){say('lkMsg',e.message,true);}
+}
+
+/* ── 등록가 점검 ── */
+let audit=null,af={q:'',std:'',kind:'gap',pct:5};
+const A_MAX=300;
+async function loadAudit(){
+  $('viewAudit').innerHTML='<p class="note" id="auMsg">평택 품목 전체를 조회하는 중…</p>';
+  try{audit=await api('audit');renderAudit();}catch(e){say('auMsg',e.message,true);}
+}
+function auditRows(){
+  const brand=actBrand();
+  return audit.map(r=>{
+    const ok=r.hasCost&&r.material>0&&r.labor>0&&!r.noPrice;
+    const c=r.hasCost?calc({material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)},brand):null;
+    const price=c?(isOrd(r)?c.op:c.cp):null;
+    const issue=!r.hasCost?'원가 없음':!(r.material>0)?'재료비 없음':r.noPrice?'단가 없는 자재':!(r.labor>0)?'노무비 없음':!(r.registered>0)?'등록가 없음':r.registered<=1000&&price>r.registered*5?'임시 등록가':'';   // 1원·1,000원처럼 자리만 채운 값
+    return{...r,price,issue,gap:ok&&!issue?(price-r.registered)/r.registered*100:null};
+  });
+}
+function renderAudit(){
+  if(!audit)return loadAudit();
+  const all=auditRows(),q=norm(af.q);
+  const inStd=all.filter(r=>(!af.std||(af.std==='주문품')===isOrd(r))&&(!q||norm(r.code+' '+r.color+' '+r.name).includes(q)));
+  const list=inStd.filter(r=>af.kind==='gap'?r.gap!==null&&Math.abs(r.gap)>=af.pct:r.issue).sort((a,b)=>Math.abs(b.gap||0)-Math.abs(a.gap||0));
+  const cmpd=inStd.filter(r=>r.gap!==null),low=cmpd.filter(r=>r.gap>=af.pct).length,high=cmpd.filter(r=>r.gap<=-af.pct).length;
+  const focus=document.activeElement&&document.activeElement.id,pos=focus==='auQ'?$('auQ').selectionStart:0;
+  $('viewAudit').innerHTML=`
+    <div class="bar">
+      <input id="auQ" placeholder="코드·색상·명칭 찾기" value="${esc(af.q)}">
+      <select id="auStd">${[['','표준품+주문품'],['표준품','표준품만'],['주문품','주문품만']].map(([v,t])=>`<option value="${v}"${af.std===v?' selected':''}>${t}</option>`).join('')}</select>
+      <select id="auKind"><option value="gap"${af.kind==='gap'?' selected':''}>가격 차이</option><option value="issue"${af.kind==='issue'?' selected':''}>원가·등록가 빠짐</option></select>
+      ${af.kind==='gap'?`<label>차이 <input id="auPct" type="number" min="0" step="1" value="${af.pct}" style="width:64px">% 이상</label>`:''}
+      <button class="btn" id="auCsv">CSV 저장</button>
+    </div>
+    <p class="note">${esc(actBrand().name)} 요율로 계산 · 비교한 품목 ${fmt(cmpd.length)}개 중 등록가가 낮은 것 ${fmt(low)}개, 높은 것 ${fmt(high)}개 (${af.pct}% 이상) · 원가·등록가 빠짐 ${fmt(inStd.filter(r=>r.issue).length)}개 · ${loaded(all.find(r=>r.loadedAt))}<br>
+    등록가는 정한 시점의 원가로 만든 값이라, 차이가 있다고 모두 오류는 아니에요.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>단품코드</th><th>색상</th><th>단품명칭</th><th>구분</th><th>재료비</th><th>노무비</th><th>계산값</th><th>등록 공장판매가</th><th>계산 − 등록</th><th>${af.kind==='gap'?'차이율':'점검'}</th><th>마스터 변경일</th></tr></thead><tbody>
+    ${list.slice(0,A_MAX).map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.color)}</td><td class="l" title="${esc(r.name)}">${esc(r.name)}</td><td>${esc(r.std)}</td>
+      <td class="r">${r.hasCost?fmt(r.material||0):'-'}</td><td class="r">${r.hasCost?fmt(r.labor||0):'-'}</td><td class="r">${r.price===null?'-':fmt(r.price)}</td><td class="r">${fmt(r.registered||0)}</td>
+      <td class="r">${r.gap===null?'-':signed(r.price-r.registered)}</td><td>${r.gap===null?`<span class="st chg">${r.issue}</span>`:`${r.gap>0?'+':''}${r.gap.toFixed(1)}%`}</td><td>${esc((r.changedAt||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="11">조건에 맞는 품목이 없어요</td></tr>'}
+    </tbody></table></div>
+    ${list.length>A_MAX?`<p class="note" style="margin-top:8px">차이가 큰 순서로 ${A_MAX}개만 보여요 (전체 ${fmt(list.length)}개). CSV에는 모두 들어가요.</p>`:''}`;
+  const on=(id,ev,fn)=>{const e=$(id);if(e)e.addEventListener(ev,fn);};
+  on('auQ','input',e=>{af.q=e.target.value;renderAudit();});
+  on('auStd','change',e=>{af.std=e.target.value;renderAudit();});
+  on('auKind','change',e=>{af.kind=e.target.value;renderAudit();});
+  on('auPct','change',e=>{af.pct=Math.max(0,parseFloat(e.target.value)||0);renderAudit();});
+  on('auCsv','click',()=>saveCsv(list));
+  if(focus==='auQ'){$('auQ').focus();$('auQ').setSelectionRange(pos,pos);}
+}
+function saveCsv(list){
+  const cell=v=>`"${String(v===null||v===undefined?'':v).replace(/"/g,'""')}"`;
+  const lines=[['단품코드','색상','단품명칭','구분','재료비','노무비',`계산값(${actBrand().name})`,'등록 공장판매가','차이율(%)','점검','마스터 변경일']]
+    .concat(list.map(r=>[r.code,r.color,r.name,r.std,r.material&&rnd(r.material),r.labor&&rnd(r.labor),r.price,r.registered,r.gap===null?'':r.gap.toFixed(1),r.issue,(r.changedAt||'').slice(0,10)]));
+  const url=URL.createObjectURL(new Blob(['\ufeff'+lines.map(l=>l.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=`등록가점검_${actBrand().name}_${new Date().toLocaleDateString('sv')}.csv`;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+
+/* ── 주문품 비교 ── */
+let cmp={base:null,after:null,quote:'',only:true};
+// 같은 자재가 여러 줄이면 합쳐서 비교한다
+function mergeLines(ls){
+  const m=new Map();
+  ls.forEach(l=>{
+    const k=`${l.kind}|${l.code}|${l.color||''}`,p=m.get(k),x={...l,color:l.color||'',qty:l.qty||0,price:l.price||0,amount:l.amount||0,key:k};
+    if(!p)return m.set(k,x);
+    p.qty+=x.qty;p.amount+=x.amount;p.price=p.qty?p.amount/p.qty:p.amount;
+  });
+  return[...m.values()];
+}
+function diffLines(base,after){
+  const out=[],bk=new Map(base.map(l=>[l.key,l])),rest=[];
+  after.forEach(a=>{const b=bk.get(a.key);if(b){bk.delete(a.key);out.push({b,a,st:Math.abs(a.amount-b.amount)>=0.5||Math.abs(a.qty-b.qty)>1e-6?'수량·단가':'같음'});}else rest.push(a);});
+  rest.forEach(a=>{
+    const b=[...bk.values()].find(x=>x.code===a.code&&x.kind===a.kind);
+    if(b){bk.delete(b.key);out.push({b,a,st:'색상 변경'});}else out.push({b:null,a,st:'추가'});
+  });
+  bk.forEach(b=>out.push({b,a:null,st:'삭제'}));
+  const delta=d=>(d.a?d.a.amount:0)-(d.b?d.b.amount:0);
+  return out.map(d=>({...d,kind:(d.a||d.b).kind,delta:delta(d)})).sort((x,y)=>(x.st==='같음')-(y.st==='같음')||(x.kind>y.kind?-1:x.kind<y.kind?1:0)||Math.abs(y.delta)-Math.abs(x.delta));
+}
+const totals=ls=>({material:rnd(sum(ls.filter(l=>l.kind==='material'),'amount')),labor:rnd(sum(ls.filter(l=>l.kind==='labor'),'amount'))});
+
+async function loadSide(side){
+  const code=norm($(side+'Code').value),color=norm($(side+'Color').value),msg=side+'Msg';
+  if(!code)return say(msg,'단품코드를 넣어 주세요',true);
+  say(msg,'조회 중…');
+  try{
+    const heads=await api('cost',{code,color});
+    if(!heads.length)return say(msg,side==='after'?'평택 원가가 아직 없어요. 기준품을 불러온 뒤 [기준품 BOM에서 시작]을 눌러 주세요':'평택 원가가 없는 품목이에요',true);
+    if(heads.length>1)return say(msg,`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
+    const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
+    cmp[side]={...h,lines};
+    let tip='';
+    if(side==='after'&&!cmp.base){
+      const b=await api('base',{code:h.code});
+      if(b.length){
+        const same=b.find(x=>x.color===h.color);
+        $('baseCode').value=b[0].code;$('baseColor').value=same?same.color:'';
+        tip=same?'':` · 명칭에서 찾은 기준품 ${b[0].code}에는 색상 ${h.color}이(가) 없어요. 기준 색상을 골라 주세요`;
+        if(same)await loadSide('base');
+      }else tip=' · 명칭에서 기준품을 찾지 못했어요. 직접 넣어 주세요';
+    }
+    renderCmp();say(msg,`${h.name||''} · ${loaded(h)}${tip}`,!!tip);
+  }catch(e){say(msg,e.message,true);}
+}
+function startFromBase(){
+  if(!cmp.base)return say('afterMsg','기준품을 먼저 불러와 주세요',true);
+  if(cmp.after&&!confirm('수정 후 BOM을 기준품 BOM으로 바꿀까요? 지금 수정한 내용은 사라져요'))return;
+  const b=cmp.base;
+  cmp.after={...b,code:norm($('afterCode').value)||b.code,color:norm($('afterColor').value)||b.color,registered:null,draft:true,lines:b.lines.map(l=>({...l}))};
+  renderCmp();say('afterMsg','기준품 BOM을 복사했어요. 아래에서 자재를 빼거나 더해 주세요');
+}
+async function addMaterial(){
+  const code=norm($('mCode').value),color=norm($('mColor').value);
+  if(!cmp.after)return say('mMsg','수정 후 BOM을 먼저 불러와 주세요',true);
+  if(!code)return say('mMsg','자재코드를 넣어 주세요',true);
+  say('mMsg','단가 조회 중…');
+  try{
+    const got=await api('material',{code}),cs=[...new Set(got.map(g=>g.color))];
+    const hit=color?got.filter(g=>g.color===color):cs.length===1?got:[];
+    if(!hit.length)return say('mMsg',got.length?`색상을 골라 주세요: ${cs.slice(0,25).join(', ')}${cs.length>25?` 외 ${cs.length-25}개`:''}`:'주거래처 확정 단가가 없는 자재예요. 코드를 확인해 주세요',true);
+    const h=hit[0],key=`material|${h.code}|${h.color}`;
+    if(cmp.after.lines.some(l=>l.key===key))return say('mMsg','이미 들어 있는 자재예요. 표에서 수량을 바꿔 주세요',true);
+    cmp.after.lines.push({...h,kind:'material',qty:1,amount:h.price,key});
+    cmp.after.edited=true;renderCmpResult();
+    const many=new Set(hit.map(x=>x.price)).size>1;
+    say('mMsg',`${h.name||h.code} 추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
+  }catch(e){say('mMsg',e.message,true);}
+}
+function renderCmp(){
+  const side=(k,label,extra)=>`<div class="bar"><b>${label}</b><input id="${k}Code" placeholder="단품코드" value="${esc(cmp[k]?cmp[k].code:($(k+'Code')||{}).value||'')}"><input id="${k}Color" placeholder="색상" value="${esc(cmp[k]?cmp[k].color:($(k+'Color')||{}).value||'')}"><button class="btn btn-p" id="${k}Btn">불러오기</button>${extra||''}<span class="note" id="${k}Msg">${esc(cmp[k]?cmp[k].name||'':'')}</span></div>`;
+  $('viewCmp').innerHTML=`<div class="panel">${side('after','주문품','<button class="btn" id="fromBase">기준품 BOM에서 시작</button>')}${side('base','기준품')}</div><div id="cmpOut"></div>`;
+  ['after','base'].forEach(k=>{$(k+'Btn').addEventListener('click',()=>{if(k==='after')cmp.base=null;loadSide(k);});onEnter([k+'Code',k+'Color'],()=>$(k+'Btn').click());});
+  $('fromBase').addEventListener('click',startFromBase);
+  renderCmpResult();
+}
+const ST={'추가':'add','삭제':'del','색상 변경':'chg','수량·단가':'chg','같음':''};
+function renderCmpResult(){
+  const out=$('cmpOut');
+  if(!cmp.base||!cmp.after){out.innerHTML='<p class="note">주문품을 불러오면 명칭에서 기준품을 찾아 함께 비교해요. 아직 BOM이 없는 주문품은 기준품을 불러온 뒤 [기준품 BOM에서 시작]을 누르세요.</p>';return;}
+  const brand=actBrand(),bt=totals(cmp.base.lines),at=totals(cmp.after.lines);
+  const bc=calc({...bt,isOrder:true},brand),ac=calc({...at,isOrder:true},brand);
+  const d=diffLines(cmp.base.lines,cmp.after.lines),shown=cmp.only?d.filter(x=>x.st!=='같음'):d;
+  const quote=pn(cmp.quote.replace(/[^\d.,]/g,''));
+  const row=(t,b,a)=>`<tr><td class="l">${t}</td><td class="r">${fmt(b)}</td><td class="r">${fmt(a)}</td><td class="r">${signed(a-b)}</td></tr>`;
+  const reg=x=>x.registered>0?fmt(x.registered):'-';
+  out.innerHTML=`
+    <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>${esc(brand.name)} 요율</th><th>기준품 ${esc(cmp.base.code)}-${esc(cmp.base.color)}</th><th>주문품 ${esc(cmp.after.code)}-${esc(cmp.after.color)}${cmp.after.edited||cmp.after.draft?' (수정 중)':''}</th><th>차이</th></tr></thead><tbody>
+      ${row('재료비',bt.material,at.material)}${row('노무비',bt.labor,at.labor)}${row('공장판매가 (표준품 식)',bc.cp,ac.cp)}${row(`주문품 가격 (+${brand.order}%)`,bc.op,ac.op)}
+      <tr><td class="l">등록 공장판매가</td><td class="r">${reg(cmp.base)}</td><td class="r">${reg(cmp.after)}</td><td class="r">${cmp.base.registered>0&&cmp.after.registered>0?signed(cmp.after.registered-cmp.base.registered):'-'}</td></tr>
+    </tbody></table></div>
+    <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span></div></div>
+    <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button><span class="note" id="mMsg"></span></div>
+    <div class="bar"><label><input type="checkbox" id="onlyChg"${cmp.only?' checked':''}> 달라진 것만 (${d.filter(x=>x.st!=='같음').length} / ${d.length})</label><button class="btn" id="toCalc">산출표에 넣기</button></div>
+    <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>변경</th><th>구분</th><th>자재코드</th><th>색상</th><th>자재명</th><th>기준 금액</th><th>수량</th><th>단가</th><th>수정 후 금액</th><th>차이</th><th></th></tr></thead><tbody>
+    ${shown.map(x=>{const l=x.a||x.b;return`<tr class="${x.a?'':'gone'}"><td><span class="st ${ST[x.st]}">${x.st}</span></td><td>${l.kind==='labor'?'가공비':'자재비'}</td><td>${esc(l.code)}</td>
+      <td>${x.st==='색상 변경'?`${esc(x.b.color)} → ${esc(x.a.color)}`:esc(l.color)}</td><td class="l" title="${esc(l.name)}">${esc(l.name)}</td><td class="r">${x.b?fmt(x.b.amount):'-'}</td>
+      <td class="r">${x.a?(l.kind==='labor'?+l.qty.toFixed(3):`<input class="cell-i" data-k="${esc(l.key)}" data-f="qty" value="${+l.qty.toFixed(4)}" aria-label="수량">`):'-'}</td>
+      <td class="r">${x.a?`<input class="cell-i" data-k="${esc(l.key)}" data-f="price" value="${+l.price.toFixed(2)}" aria-label="단가">`:'-'}</td>
+      <td class="r">${x.a?fmt(x.a.amount):'-'}</td><td class="r">${signed(x.delta)}</td>
+      <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
+    </tbody></table></div>`;
+  const showQuote=()=>{
+    const v=pn(cmp.quote.replace(/[^\d.,]/g,''));
+    if(!v)return say('cuMsg','주문품 가격과 비교해요');
+    const g=v-ac.op;say('cuMsg',g===0?'주문품 가격과 같아요':`주문품 가격 ${fmt(ac.op)}원보다 ${fmt(Math.abs(g))}원 ${g>0?'높아요':'낮아요'} (${g>0?'+':''}${(g/ac.op*100).toFixed(1)}%)`,g<0);
+  };
+  showQuote();
+  $('cuQ').addEventListener('input',e=>{cmp.quote=e.target.value;showQuote();});
+  $('onlyChg').addEventListener('change',e=>{cmp.only=e.target.checked;renderCmpResult();});
+  $('mBtn').addEventListener('click',addMaterial);onEnter(['mCode','mColor'],addMaterial);
+  $('toCalc').addEventListener('click',()=>{addRow({code:cmp.after.code,color:cmp.after.color,name:cmp.after.name||'',...at,isOrder:true});setView('calc');});
+  out.querySelectorAll('.cell-i').forEach(i=>i.addEventListener('change',()=>{
+    const l=cmp.after.lines.find(x=>x.key===i.dataset.k);l[i.dataset.f]=Math.max(0,pn(i.value));
+    l.amount=l.kind==='labor'?(l.qty||1)*l.price:l.qty*l.price;cmp.after.edited=true;renderCmpResult();
+  }));
+  out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines=cmp.after.lines.filter(l=>l.key!==b.dataset.rm);cmp.after.edited=true;renderCmpResult();}));
+  out.querySelectorAll('[data-undo]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines.push({...cmp.base.lines.find(l=>l.key===b.dataset.undo)});renderCmpResult();}));
+}
+
+function setView(v){
+  view=v;
+  document.querySelectorAll('#viewTabs button').forEach(b=>b.classList.toggle('v-act',b.dataset.v===v));
+  [['calc','viewCalc'],['audit','viewAudit'],['cmp','viewCmp']].forEach(([k,id])=>{$(id).style.display=k===v?'':'none';});
+  $('docField').style.display=v==='calc'?'':'none';
+  if(v==='cmp'&&!$('cmpOut'))renderCmp();
+  refresh();
+}
+document.querySelectorAll('#viewTabs button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.v)));
+$('lkBtn').addEventListener('click',lookup);onEnter(['lkCode','lkColor'],lookup);
 
 /* ── 초기 실행 ── */
 load();renderBTabs();renderDocH();

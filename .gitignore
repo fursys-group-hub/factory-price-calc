@@ -3,3 +3,8 @@
 
 # 플러그인 내부 상태 (로컬 전용)
 .bkit/
+
+# 데이터링크 계정 (저장소에 올리지 않음)
+.env.local
+__pycache__/
+open_app.bat

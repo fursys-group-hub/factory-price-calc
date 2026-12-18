@@ -1,0 +1,166 @@
+# -*- coding: utf-8 -*-
+"""공장판매가 앱 서버: index.html + 데이터링크(FGDW) 조회 API. 조회만 하고 쓰지 않는다.
+
+계정: 환경변수 DW_USER · DW_PASSWORD, 없으면 DW_ENV_FILE(기본 .env.local)에서 읽는다. 브라우저로 보내지 않는다.
+실행: python server.py [포트]   (이 PC에서만 열림: 127.0.0.1)
+"""
+import json, os, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pyodbc
+
+HERE = Path(__file__).resolve().parent
+COST = 'sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01'
+MASTER = '[group].DM_ERP_사별단품마스터목록_TII0040_M01'
+PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
+PLANT = 'PSE'
+AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
+
+
+def settings():
+    e = {}
+    p = Path(os.environ.get('DW_ENV_FILE') or HERE / '.env.local')
+    if p.exists():
+        for line in p.read_text(encoding='utf-8').splitlines():
+            if '=' in line and not line.strip().startswith('#'):
+                k, v = line.split('=', 1)
+                e[k.strip()] = v.strip()
+    e.update({k: v for k, v in os.environ.items() if k.startswith('DW_')})
+    return e
+
+
+def query(sql, *args):
+    e = settings()
+    if not e.get('DW_USER') or not e.get('DW_PASSWORD'):
+        raise RuntimeError('데이터링크 계정(DW_USER, DW_PASSWORD)이 설정되지 않았어요')
+    cn = pyodbc.connect(
+        f"DRIVER={{{e.get('DW_DRIVER', 'SQL Server')}}};SERVER={e.get('DW_HOST', '192.9.201.23')},{e.get('DW_PORT', '1672')};"
+        f"DATABASE={e.get('DW_DB', 'fgdw')};UID={e['DW_USER']};PWD={e['DW_PASSWORD']}", timeout=20)
+    try:
+        cur = cn.cursor()
+        cur.execute(sql, *args)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+    finally:
+        cn.close()
+
+
+SUMS = """SUM(CASE WHEN [자재비/가공비]=N'자재비' THEN [자재(가공)비] END) AS material,
+  SUM(CASE WHEN [자재비/가공비]=N'가공비' THEN [자재(가공)비] END) AS labor,
+  SUM(CASE WHEN [자재비/가공비]=N'자재비' AND ISNULL([자재(가공)단가],0)=0 THEN 1 ELSE 0 END) AS noPrice,
+  MAX(ETL적재일시) AS loadedAt"""
+
+
+def api_cost(q):
+    """단품코드(+색상)의 재료비·노무비 합계와 등록가. 색상을 비우면 그 코드의 모든 색상"""
+    code, color = need(q, 'code'), q.get('color', '')
+    more, args = (' AND [단품(재공)컬러]=?', [color]) if color else ('', [])
+    rows = query(f"""SELECT [단품(재공)코드] AS code, [단품(재공)컬러] AS color, MAX([단품(재공)명]) AS name, {SUMS}
+        FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드]=?{more}
+        GROUP BY [단품(재공)코드], [단품(재공)컬러] ORDER BY 2""", PLANT, code, *args)
+    reg = {r['color']: r for r in query(f"""SELECT 단품색상 AS color, 단품명칭 AS name, 공장판매가 AS registered, 표준구분 AS std, 사용구분 AS used
+        FROM {MASTER} WHERE 회사=N'시디즈' AND 단품코드=?""", code)}
+    for r in rows:
+        m = reg.get(r['color'], {})
+        r.update(name=m.get('name') or r['name'], registered=m.get('registered'), std=m.get('std'), used=m.get('used'))
+    return rows
+
+
+def api_bom(q):
+    """자재·가공비 줄 전체"""
+    return query(f"""SELECT 자재코드 AS code, 자재컬러 AS color, 자재명칭 AS name,
+          CASE WHEN [자재비/가공비]=N'가공비' THEN 'labor' ELSE 'material' END AS kind,
+          소요량 AS qty, [자재(가공)단가] AS price, [자재(가공)비] AS amount, 주거래처 AS vendor
+        FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드]=? AND [단품(재공)컬러]=?
+        ORDER BY [자재비/가공비] DESC, [자재(가공)비] DESC, 자재코드""", PLANT, need(q, 'code'), need(q, 'color'))
+
+
+def api_material(q):
+    """자재코드의 현재 주거래처 단가 (색상별)"""
+    return query(f"""SELECT 자재코드 AS code, 색상 AS color, 자재명 AS name, 거래처명 AS vendor, 자재단가 AS price
+        FROM {PRICE} WHERE 사업장코드=? AND 자재코드 IN (?, ?) AND 거래구분=N'주거래' AND 상태=N'사용중'
+          AND 확정구분 LIKE N'확정%' AND 통화='KRW' ORDER BY 색상""", PLANT, need(q, 'code'), q['code'] + '-R000')
+
+
+def api_base(q):
+    """주문품 명칭 앞부분(예: 'CHN6200C-팔걸이 제거')에서 기준 단품코드를 찾는다. 없으면 빈 목록"""
+    r = query(f"SELECT TOP 1 단품명칭 AS name FROM {MASTER} WHERE 회사=N'시디즈' AND 단품코드=?", need(q, 'code'))
+    guess = (r[0]['name'] or '').split('-')[0].split('(')[0].strip() if r else ''
+    if not guess or guess == q['code']:
+        return []
+    return query(f"""SELECT DISTINCT [단품(재공)코드] AS code, [단품(재공)컬러] AS color FROM {COST}
+        WHERE 사업장코드=? AND [단품(재공)코드]=? ORDER BY 2""", PLANT, guess)
+
+
+_audit = {'at': 0, 'rows': None}
+
+
+def api_audit(q):
+    """사용 중인 평택 생산 단품 전체: 등록 공장판매가 + 현재 원가. 계산은 화면에서 (요율 설정이 화면에 있음)"""
+    if _audit['rows'] is None or time.time() - _audit['at'] > AUDIT_TTL:
+        rows = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, {SUMS}
+              FROM {COST} WHERE 사업장코드=? GROUP BY [단품(재공)코드], [단품(재공)컬러])
+            SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.공장판매가 AS registered,
+              m.최종변경일시 AS changedAt, c.material, c.labor, c.noPrice, c.loadedAt, CASE WHEN c.k IS NULL THEN 0 ELSE 1 END AS hasCost
+            FROM {MASTER} m LEFT JOIN c ON c.k=m.단품코드 AND c.col=m.단품색상
+            WHERE m.회사=N'시디즈' AND m.사용구분=N'사용' AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택'
+            ORDER BY m.단품코드, m.단품색상""", PLANT)
+        _audit.update(at=time.time(), rows=rows)
+    return _audit['rows']
+
+
+class BadInput(Exception):
+    pass
+
+
+def need(q, k):
+    v = q.get(k, '')
+    if not v or len(v) > 40:
+        raise BadInput(f'{k} 값을 확인해 주세요')
+    return v
+
+
+API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit}
+
+
+def plain(v):
+    if hasattr(v, 'isoformat'):
+        return v.isoformat(timespec='minutes')
+    return float(v)   # Decimal
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, status, body, ctype):
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path in ('/', '/index.html'):
+            return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+        fn = API.get(u.path)
+        if not fn:
+            return self.send(404, b'{"error":"not found"}', 'application/json')
+        q = {k: v[0].strip().upper() for k, v in parse_qs(u.query).items()}
+        try:
+            status, out = 200, {'rows': fn(q)}
+        except BadInput as e:
+            status, out = 400, {'error': str(e)}
+        except RuntimeError as e:
+            status, out = 503, {'error': str(e)}
+        except pyodbc.Error as e:
+            print('DB 오류:', e.args[0], file=sys.stderr)   # 접속 정보가 섞일 수 있어 코드만 남긴다
+            status, out = 502, {'error': f'데이터링크 조회에 실패했어요 ({e.args[0]}). 사내망·등록 IP를 확인해 주세요'}
+        self.send(status, json.dumps(out, ensure_ascii=False, default=plain).encode('utf-8'), 'application/json; charset=utf-8')
+
+
+if __name__ == '__main__':
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
+    print(f'http://localhost:{port}')
+    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
