@@ -814,7 +814,7 @@ async function lookup(){
 }
 
 /* ── 등록가 점검 ── */
-let audit=null,af={q:'',std:'',used:'',kind:'gap',pct:5};
+let audit=null,af={q:'',std:'',used:'',kind:'gap',dir:'',pct:5};
 const A_MAX=300;
 async function loadAudit(){
   $('viewAudit').innerHTML='<p class="note" id="auMsg">평택 품목 전체를 조회하는 중…</p>';
@@ -827,15 +827,17 @@ function auditRows(){
     const c=r.hasCost?calc({material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)},brand):null;
     const price=c?(isOrd(r)?c.op:c.cp):null;
     const issue=!r.hasCost?'원가 없음':!(r.material>0)?'재료비 없음':r.noPrice?'단가 없는 자재':!(r.labor>0)?'노무비 없음':!(r.registered>0)?'등록가 없음':r.registered<=1000&&price>r.registered*5?'임시 등록가':'';   // 1원·1,000원처럼 자리만 채운 값
-    return{...r,price,issue,gap:ok&&!issue?(price-r.registered)/r.registered*100:null};
+    return{...r,price,issue,gap:ok&&!issue?(r.registered-price)/r.registered*100:null};   // 차이율 = (등록 − 계산) ÷ 등록. − 이면 등록가가 계산값보다 낮음
   });
 }
 function renderAudit(){
   if(!audit)return loadAudit();
   const all=auditRows(),q=norm(af.q);
   const inStd=all.filter(r=>(!af.std||(af.std==='주문품')===isOrd(r))&&(!af.used||r.used===af.used)&&(!q||norm(r.code+' '+r.color+' '+r.name).includes(q)));
-  const list=inStd.filter(r=>af.kind==='gap'?r.gap!==null&&Math.abs(r.gap)>=af.pct:r.issue).sort((a,b)=>Math.abs(b.gap||0)-Math.abs(a.gap||0));
-  const cmpd=inStd.filter(r=>r.gap!==null),low=cmpd.filter(r=>r.gap>=af.pct).length,high=cmpd.filter(r=>r.gap<=-af.pct).length;
+  const hit=r=>af.dir==='-'?r.gap<=-af.pct:af.dir==='+'?r.gap>=af.pct:Math.abs(r.gap)>=af.pct;
+  const key=r=>af.dir==='-'?-(r.gap||0):af.dir==='+'?(r.gap||0):Math.abs(r.gap||0);   // −만이면 −가 큰 것부터
+  const list=inStd.filter(r=>af.kind==='gap'?r.gap!==null&&hit(r):r.issue).sort((a,b)=>key(b)-key(a));
+  const cmpd=inStd.filter(r=>r.gap!==null),low=cmpd.filter(r=>r.gap<=-af.pct).length,high=cmpd.filter(r=>r.gap>=af.pct).length;
   const focus=document.activeElement&&document.activeElement.id,pos=focus==='auQ'?$('auQ').selectionStart:0;
   $('viewAudit').innerHTML=`
     <div class="bar">
@@ -843,15 +845,15 @@ function renderAudit(){
       <select id="auStd">${[['','표준품+주문품'],['표준품','표준품만'],['주문품','주문품만']].map(([v,t])=>`<option value="${v}"${af.std===v?' selected':''}>${t}</option>`).join('')}</select>
       <select id="auUsed">${[['','사용+개발'],['사용','사용만'],['개발','개발만']].map(([v,t])=>`<option value="${v}"${af.used===v?' selected':''}>${t}</option>`).join('')}</select>
       <select id="auKind"><option value="gap"${af.kind==='gap'?' selected':''}>가격 차이</option><option value="issue"${af.kind==='issue'?' selected':''}>원가·등록가 빠짐</option></select>
-      ${af.kind==='gap'?`<label>차이 <input id="auPct" type="number" min="0" step="1" value="${af.pct}" style="width:64px">% 이상</label>`:''}
+      ${af.kind==='gap'?`<select id="auDir">${[['','− · + 모두'],['-','−만 (등록가가 낮음)'],['+','+만 (등록가가 높음)']].map(([v,t])=>`<option value="${v}"${af.dir===v?' selected':''}>${t}</option>`).join('')}</select><label>차이 <input id="auPct" type="number" min="0" step="1" value="${af.pct}" style="width:64px">% 이상</label>`:''}
       <button class="btn" id="auCsv">CSV 저장</button>
     </div>
     <p class="note">${esc(actBrand().name)} 요율로 계산 · 비교한 품목 ${fmt(cmpd.length)}개 중 등록가가 낮은 것 ${fmt(low)}개, 높은 것 ${fmt(high)}개 (${af.pct}% 이상) · 원가·등록가 빠짐 ${fmt(inStd.filter(r=>r.issue).length)}개 · ${loaded(all.find(r=>r.loadedAt))}<br>
     등록가는 정한 시점의 원가로 만든 값이라, 차이가 있다고 모두 오류는 아니에요.</p>
-    <div class="tbl-wrap"><table><thead><tr><th>단품코드</th><th>색상</th><th>단품명칭</th><th>구분</th><th>사용구분</th><th>재료비</th><th>노무비</th><th>계산값</th><th>등록 공장판매가</th><th>계산 − 등록</th><th>${af.kind==='gap'?'차이율':'점검'}</th><th>마스터 변경일</th></tr></thead><tbody>
+    <div class="tbl-wrap"><table><thead><tr><th>단품코드</th><th>색상</th><th>단품명칭</th><th>구분</th><th>사용구분</th><th>재료비</th><th>노무비</th><th>계산값</th><th>등록 공장판매가</th><th>등록 − 계산</th><th>${af.kind==='gap'?'차이율':'점검'}</th><th>마스터 변경일</th></tr></thead><tbody>
     ${list.slice(0,A_MAX).map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.color)}</td><td class="l" title="${esc(r.name)}">${esc(r.name)}</td><td>${esc(r.std)}</td><td>${esc(r.used||'')}</td>
       <td class="r">${r.hasCost?fmt(r.material||0):'-'}</td><td class="r">${r.hasCost?fmt(r.labor||0):'-'}</td><td class="r">${r.price===null?'-':fmt(r.price)}</td><td class="r">${fmt(r.registered||0)}</td>
-      <td class="r">${r.gap===null?'-':signed(r.price-r.registered)}</td><td>${r.gap===null?`<span class="st chg">${r.issue}</span>`:`${r.gap>0?'+':''}${r.gap.toFixed(1)}%`}</td><td>${esc((r.changedAt||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="12">조건에 맞는 품목이 없어요</td></tr>'}
+      <td class="r">${r.gap===null?'-':signed(r.registered-r.price)}</td><td>${r.gap===null?`<span class="st chg">${r.issue}</span>`:`${r.gap>0?'+':''}${r.gap.toFixed(1)}%`}</td><td>${esc((r.changedAt||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="12">조건에 맞는 품목이 없어요</td></tr>'}
     </tbody></table></div>
     ${list.length>A_MAX?`<p class="note" style="margin-top:8px">차이가 큰 순서로 ${A_MAX}개만 보여요 (전체 ${fmt(list.length)}개). CSV에는 모두 들어가요.</p>`:''}`;
   const on=(id,ev,fn)=>{const e=$(id);if(e)e.addEventListener(ev,fn);};
@@ -859,6 +861,7 @@ function renderAudit(){
   on('auStd','change',e=>{af.std=e.target.value;renderAudit();});
   on('auUsed','change',e=>{af.used=e.target.value;renderAudit();});
   on('auKind','change',e=>{af.kind=e.target.value;renderAudit();});
+  on('auDir','change',e=>{af.dir=e.target.value;renderAudit();});
   on('auPct','change',e=>{af.pct=Math.max(0,parseFloat(e.target.value)||0);renderAudit();});
   on('auCsv','click',()=>saveCsv(list));
   if(focus==='auQ'){$('auQ').focus();$('auQ').setSelectionRange(pos,pos);}
