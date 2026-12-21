@@ -283,9 +283,6 @@ const DEF_BRANDS=[
   {id:'sidiz',name:'시디즈',color:0,mfg:1.485,margin:5.3,order:5.0,fees:[]},
   {id:'assoc',name:'관계사',color:1,mfg:1.485,margin:5.3,order:5.0,fees:[
     {id:'f1',name:'기획/개발 수수료',rate:2.2},{id:'f2',name:'재고보관료',rate:1.0}
-  ]},
-  {id:'cha4300',name:'CHA4300',color:2,mfg:1.485,margin:5.3,order:5.0,fees:[
-    {id:'f1',name:'기획/개발 수수료',rate:2.2},{id:'f2',name:'재고보관료',rate:1.0},{id:'f3',name:'교차판매 수수료',rate:1.0}
   ]}
 ];
 
@@ -309,7 +306,8 @@ let brands=[],tmpl={},actId='',sId='',sTopTab='brand',rows=[];
 
 /* ── 로드/저장 ── */
 function load(){
-  try{const s=JSON.parse(localStorage.getItem(SK_B));brands=s&&s.length>0?s:JSON.parse(JSON.stringify(DEF_BRANDS));}
+  // CHA4300 별도 가격은 관계사로 통합됨: 예전에 저장한 설정에 남아 있어도 뺀다
+  try{const s=(JSON.parse(localStorage.getItem(SK_B))||[]).filter(b=>b.id!=='cha4300');brands=s.length>0?s:JSON.parse(JSON.stringify(DEF_BRANDS));}
   catch(e){brands=JSON.parse(JSON.stringify(DEF_BRANDS));}
   try{const t=JSON.parse(localStorage.getItem(SK_T));tmpl=t?{...DEF_TMPL,...t}:{...DEF_TMPL};}
   catch(e){tmpl={...DEF_TMPL};}
