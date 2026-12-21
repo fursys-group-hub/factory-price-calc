@@ -3,8 +3,9 @@
 
 계정: 환경변수 DW_USER · DW_PASSWORD, 없으면 DW_ENV_FILE(기본 .env.local)에서 읽는다. 브라우저로 보내지 않는다.
 실행: python server.py [포트]   (이 PC에서만 열림: 127.0.0.1)
+원가 파일: python server.py export [폴더]   (기본 다운로드 폴더) → 허브 앱 [원가 파일 올리기]에 3개를 함께 올림
 """
-import json, os, sys, time
+import csv, datetime as dt, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -160,7 +161,61 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps(out, ensure_ascii=False, default=plain).encode('utf-8'), 'application/json; charset=utf-8')
 
 
+def base_guess(name):
+    # 주문품 명칭 앞부분(예: 'CHN6200C-팔걸이 제거')의 기준 단품코드. 화면의 기준품 찾기와 같은 규칙
+    return (name or '').split('-')[0].split('(')[0].strip().upper()
+
+
+def export(folder):
+    """허브 앱에 올릴 원가 파일 3개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
+    t = time.time()
+    day = dt.date.today().strftime('%Y%m%d')
+    flag = "CASE WHEN m.사용구분=N'사용' AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
+    items = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, MAX([단품(재공)명]) AS nm, {SUMS}
+          FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' GROUP BY [단품(재공)코드], [단품(재공)컬러]),
+        m AS (SELECT * FROM {MASTER} WHERE 회사=N'시디즈')
+        SELECT c.k AS 단품코드, c.col AS 색상, ISNULL(m.단품명칭, c.nm) AS 단품명칭, m.표준구분, m.사용구분, m.공장판매가 AS 등록공장판매가,
+          CONVERT(char(10), m.최종변경일시, 23) AS 마스터변경일, c.material AS 재료비, c.labor AS 노무비, c.noPrice AS 단가없는자재, 1 AS 원가있음,
+          {flag} AS 점검대상, CONVERT(char(16), c.loadedAt, 120) AS 원가기준
+        FROM c LEFT JOIN m ON m.단품코드=c.k AND m.단품색상=c.col
+        UNION ALL
+        SELECT m.단품코드, m.단품색상, m.단품명칭, m.표준구분, m.사용구분, m.공장판매가, CONVERT(char(10), m.최종변경일시, 23), NULL, NULL, NULL, 0, 1, NULL FROM m
+        WHERE {flag}=1 AND NOT EXISTS (SELECT 1 FROM {COST} p WHERE p.사업장코드=? AND p.[상품/제품/재공]=N'제품' AND p.[단품(재공)코드]=m.단품코드 AND p.[단품(재공)컬러]=m.단품색상)""", PLANT, PLANT)
+    seen, rows = set(), []
+    for r in items:   # 사별단품마스터에 같은 코드·색상이 두 줄이면 첫 줄만
+        k = (r['단품코드'], r['색상'])
+        if k not in seen:
+            seen.add(k); rows.append(r)
+    items = rows
+    # BOM 줄: 사용·개발 품목 + 사용·개발 주문품의 기준품 (단종 품목 전체는 170만 줄이라 넣지 않음)
+    keep = {r['단품코드'] for r in items if r['사용구분'] in ('사용', '개발')}
+    bases = {base_guess(r['단품명칭']) for r in items if r['사용구분'] in ('사용', '개발') and '주문품' in (r['표준구분'] or '')}
+    keep |= {b for b in bases if b} & {r['단품코드'] for r in items}
+    keep = sorted(keep)
+    lines = []
+    for i in range(0, len(keep), 500):
+        part = keep[i:i + 500]
+        lines += query(f"""SELECT [단품(재공)코드] AS 단품코드, [단품(재공)컬러] AS 색상, 자재코드, 자재컬러, 자재명칭,
+              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액
+            FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
+    mats = query(f"""SELECT 자재코드, 색상, 자재명, 거래처명 AS 거래처, 자재단가 AS 단가 FROM {PRICE}
+        WHERE 사업장코드=? AND 거래구분=N'주거래' AND 상태=N'사용중' AND 확정구분 LIKE N'확정%' AND 통화='KRW'""", PLANT)
+    out = Path(folder)
+    for kind, data in (('품목', items), ('BOM', lines), ('자재단가', mats)):
+        path = out / f'공장판매가_원가_{kind}_{day}.csv'
+        with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(data[0].keys())
+            for r in data:
+                w.writerow(['' if v is None else (('%.4f' % v).rstrip('0').rstrip('.') if isinstance(v, float) else str(v).replace('\x00', '')) for v in r.values()])
+        print(f'{path.name}: {len(data):,}행 · {path.stat().st_size / 1e6:.1f}MB')
+    print(f'{time.time() - t:.0f}초 → {out}')
+
+
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == 'export':
+        export(sys.argv[2] if len(sys.argv) > 2 else Path.home() / 'Downloads')
+        sys.exit()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
     print(f'http://localhost:{port}')
     ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()

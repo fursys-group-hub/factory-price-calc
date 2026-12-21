@@ -220,6 +220,7 @@ tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gon
     <button data-v="audit">등록가 점검</button>
     <button data-v="cmp">주문품 비교</button>
   </div>
+  <div class="bar" id="dataBar"></div><input type="file" id="dataFile" multiple accept=".csv" hidden>
   <div class="topbar">
     <div class="doc-field" id="docField"><label>문서번호</label><input id="docNum" value="R202604-00020"></div>
     <div class="brand-tabs-wrap" id="brandTabs"></div>
@@ -779,6 +780,7 @@ const $=id=>document.getElementById(id);
 const sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0);
 const norm=s=>(s||'').trim().toUpperCase();
 async function api(path,params){
+  if(mode!=='server')return localApi(path,params||{});
   let res,j=null;
   try{res=await fetch(`/api/${path}?`+new URLSearchParams(params||{}));}catch(e){throw Error('조회 서버에 연결하지 못했어요');}
   try{j=await res.json();}catch(e){throw Error('이 주소에는 조회 서버가 없어요. 표 붙여넣기는 그대로 쓸 수 있어요');}
@@ -1000,8 +1002,99 @@ function setView(v){
 document.querySelectorAll('#viewTabs button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.v)));
 $('lkBtn').addEventListener('click',lookup);onEnter(['lkCode','lkColor'],lookup);
 
+/* ── 원가 파일 (허브 배포본) ──
+   조회 서버(server.py)가 있으면 서버에서, 없으면 올린 원가 파일(server.py export)에서 읽는다.
+   올린 파일은 이 브라우저(IndexedDB)에만 저장되고 어디로도 보내지 않는다 */
+let mode='',local=null;
+const IDB={
+  open(){return new Promise((ok,no)=>{const r=indexedDB.open('factory_price',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});},
+  async get(k){const db=await this.open();return new Promise((ok,no)=>{const r=db.transaction('data').objectStore('data').get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});},
+  async put(k,v){const db=await this.open();return new Promise((ok,no)=>{const t=db.transaction('data','readwrite');t.objectStore('data').put(v,k);t.oncomplete=()=>ok();t.onerror=()=>no(t.error);});},
+};
+function parseCsv(text){
+  const out=[];let row=[],f='',q=false;
+  for(let i=text.charCodeAt(0)===0xFEFF?1:0;i<text.length;i++){
+    const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f='';}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);out.push(row);row=[];f='';}
+    else f+=c;
+  }
+  if(f||row.length){row.push(f);out.push(row);}
+  const h=out.shift()||[];
+  return{head:h,rows:out.filter(r=>r.length===h.length)};
+}
+const num=v=>v===''||v===undefined?null:+v;
+// 칸 이름은 server.py export 와 같아야 한다
+const KINDS={
+  items:{need:['단품코드','색상','점검대상','원가기준'],map:r=>({code:r.단품코드,color:r.색상,name:r.단품명칭,std:r.표준구분,used:r.사용구분,registered:num(r.등록공장판매가),changedAt:r.마스터변경일,material:num(r.재료비),labor:num(r.노무비),noPrice:num(r.단가없는자재)||0,hasCost:r.원가있음==='1'?1:0,audit:r.점검대상==='1',loadedAt:r.원가기준?r.원가기준.replace(' ','T'):null})},
+  bom:{need:['단품코드','색상','자재코드','구분'],map:r=>({item:r.단품코드+'|'+r.색상,code:r.자재코드,color:r.자재컬러,name:r.자재명칭,kind:r.구분==='가공비'?'labor':'material',qty:num(r.소요량),price:num(r.단가),amount:num(r.금액)})},
+  mats:{need:['자재코드','거래처','단가'],map:r=>({code:r.자재코드,color:r.색상,name:r.자재명,vendor:r.거래처,price:num(r.단가)})},
+};
+const KIND_NAME={items:'품목',bom:'BOM',mats:'자재단가'};
+function indexLocal(d){
+  if(!d||!d.items)return null;
+  const byCode=new Map(),bom=new Map(),mats=new Map();
+  d.items.forEach(r=>{(byCode.get(r.code)||byCode.set(r.code,[]).get(r.code)).push(r);});
+  (d.bom||[]).forEach(l=>{(bom.get(l.item)||bom.set(l.item,[]).get(l.item)).push(l);});
+  (d.mats||[]).forEach(m=>{(mats.get(m.code)||mats.set(m.code,[]).get(m.code)).push(m);});
+  return{...d,byCode,bomBy:bom,matsBy:mats,loadedAt:d.items.reduce((m,r)=>r.loadedAt>m?r.loadedAt:m,'')};
+}
+async function uploadFiles(files){
+  say('dataMsg','파일 읽는 중…');
+  try{
+    const got={};
+    for(const f of files){
+      const p=parseCsv(await f.text());
+      const kind=Object.keys(KINDS).find(k=>KINDS[k].need.every(n=>p.head.includes(n))&&(k!=='mats'||!p.head.includes('단품코드')));
+      if(!kind)throw Error(`${f.name}: 원가 파일이 아니에요 (server.py export 로 만든 파일을 올려 주세요)`);
+      got[kind]=p.rows.map(r=>KINDS[kind].map(Object.fromEntries(p.head.map((h,i)=>[h,r[i]]))));
+    }
+    const prev=(await IDB.get('cost'))||{},next={items:got.items||prev.items,bom:got.bom||prev.bom,mats:got.mats||prev.mats,savedAt:new Date().toISOString()};
+    if(!next.items)throw Error('품목 파일(공장판매가_원가_품목_….csv)이 필요해요');
+    await IDB.put('cost',next);
+    local=indexLocal(next);audit=null;
+    renderDataBar();refresh();
+    say('dataMsg',`올렸어요: ${Object.keys(got).map(k=>`${KIND_NAME[k]} ${fmt(got[k].length)}`).join(' · ')}`);
+  }catch(e){say('dataMsg',e.message,true);}
+}
+function localApi(path,p){
+  if(!local)throw Error('원가 파일을 먼저 올려 주세요 (위 [원가 파일 올리기])');
+  const code=norm(p.code),color=norm(p.color),of=c=>local.byCode.get(c)||[];
+  const head=r=>({code:r.code,color:r.color,name:r.name,material:r.material,labor:r.labor,noPrice:r.noPrice,loadedAt:r.loadedAt,registered:r.registered,std:r.std,used:r.used});
+  if(path==='cost')return of(code).filter(r=>r.hasCost&&(!color||r.color===color)).map(head);
+  if(path==='bom'){
+    const ls=local.bomBy.get(code+'|'+color);
+    if(ls)return ls;
+    if(of(code).some(r=>r.color===color&&r.hasCost))throw Error('원가 파일의 BOM에는 사용·개발 품목만 들어 있어요. 이 품목은 이 PC에서 조회 서버로 봐 주세요');
+    return[];
+  }
+  if(path==='material')return local.matsBy.get(code)||local.matsBy.get(code+'-R000')||[];
+  if(path==='base'){
+    const nm=(of(code)[0]||{}).name||'',g=nm.split('-')[0].split('(')[0].trim().toUpperCase();
+    return g&&g!==code?of(g).filter(r=>r.hasCost).map(r=>({code:r.code,color:r.color})):[];
+  }
+  if(path==='audit')return local.items.filter(r=>r.audit);
+  throw Error('알 수 없는 조회');
+}
+function renderDataBar(){
+  const b=$('dataBar');
+  if(mode==='server'){b.innerHTML='<span class="note">원가: 데이터링크 실시간 조회 (이 PC 조회 서버)</span>';return;}
+  const age=local&&local.loadedAt?Math.floor((Date.now()-new Date(local.loadedAt))/864e5):null;
+  b.innerHTML=`<button class="btn" id="dataBtn">원가 파일 올리기</button>
+    <span class="note${!local||age>=2?' bad':''}" id="dataMsg">${local?`원가 기준 ${esc(local.loadedAt.replace('T',' '))}${age>=2?` (${age}일 전)`:''} · 품목 ${fmt(local.items.length)} · BOM ${fmt((local.bom||[]).length)}줄 · 자재단가 ${fmt((local.mats||[]).length)}`:'원가 파일이 없어요. 이 PC에서 만든 원가 파일 3개를 함께 올려 주세요'}</span>`;
+  $('dataBtn').addEventListener('click',()=>$('dataFile').click());
+}
+async function initData(){
+  try{const r=await fetch('/api/cost?code=');mode=(r.headers.get('content-type')||'').includes('json')?'server':'local';}catch(e){mode='local';}
+  if(mode==='local'){try{local=indexLocal(await IDB.get('cost'));}catch(e){local=null;}}
+  renderDataBar();
+}
+
 /* ── 초기 실행 ── */
 load();renderBTabs();renderDocH();
+$('dataFile').addEventListener('change',e=>{if(e.target.files.length)uploadFiles([...e.target.files]);e.target.value='';});
+initData();
 </script>
 </body>
 </html>
