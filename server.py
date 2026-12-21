@@ -103,14 +103,14 @@ _audit = {'at': 0, 'rows': None}
 
 
 def api_audit(q):
-    """사용 중인 평택 생산 단품 전체: 등록 공장판매가 + 현재 원가. 계산은 화면에서 (요율 설정이 화면에 있음)"""
+    """사용·개발 중인 평택 생산 단품 전체 (단가는 사용·개발 코드만 관리): 등록 공장판매가 + 현재 원가. 계산은 화면에서 (요율 설정이 화면에 있음)"""
     if _audit['rows'] is None or time.time() - _audit['at'] > AUDIT_TTL:
         rows = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, {SUMS}
               FROM {COST} WHERE 사업장코드=? GROUP BY [단품(재공)코드], [단품(재공)컬러])
-            SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.공장판매가 AS registered,
+            SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.사용구분 AS used, m.공장판매가 AS registered,
               m.최종변경일시 AS changedAt, c.material, c.labor, c.noPrice, c.loadedAt, CASE WHEN c.k IS NULL THEN 0 ELSE 1 END AS hasCost
             FROM {MASTER} m LEFT JOIN c ON c.k=m.단품코드 AND c.col=m.단품색상
-            WHERE m.회사=N'시디즈' AND m.사용구분=N'사용' AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택'
+            WHERE m.회사=N'시디즈' AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택'
             ORDER BY m.단품코드, m.단품색상""", PLANT)
         _audit.update(at=time.time(), rows=rows)
     return _audit['rows']
@@ -207,7 +207,7 @@ def export(folder):
     """허브 앱에 올릴 원가 파일 3개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
     t = time.time()
     day = dt.date.today().strftime('%Y%m%d')
-    flag = "CASE WHEN m.사용구분=N'사용' AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
+    flag = "CASE WHEN m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
     items = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, MAX([단품(재공)명]) AS nm, {SUMS}
           FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' GROUP BY [단품(재공)코드], [단품(재공)컬러]),
         m AS (SELECT * FROM {MASTER} WHERE 회사=N'시디즈')
