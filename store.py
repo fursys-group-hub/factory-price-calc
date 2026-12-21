@@ -41,7 +41,7 @@ def connect():
     """접속은 모아 두고 다시 쓴다 (라인레코더 pg Pool과 같은 방식). 요청마다 새로 붙으면 풀러 접속이 가끔 15초씩 멈춘다"""
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(os.environ['DATABASE_URL'], min_size=1, max_size=4, kwargs={'connect_timeout': 15},
+        _pool = ConnectionPool(os.environ['DATABASE_URL'], min_size=1, max_size=2, kwargs={'connect_timeout': 15},
                                check=ConnectionPool.check_connection, open=True)
     return _pool.connection()
 
