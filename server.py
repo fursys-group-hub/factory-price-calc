@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 COST = 'sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01'
 MASTER = '[group].DM_ERP_사별단품마스터목록_TII0040_M01'
-KIND = "제품구분 IN (N'사무의자제품', N'시디즈제품')"   # 앱에 나오는 품목: 사별단품마스터의 사무의자제품·시디즈제품만
+KIND = "제품구분 IN (N'시디즈제품', N'사무의자제품', N'일룸의자제품')"   # 앱에 나오는 품목. 화면에서 시디즈=시디즈제품, 관계사=사무의자·일룸의자제품으로 나눈다
 PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
 PLANT = 'PSE'
 AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
@@ -66,12 +66,12 @@ def api_cost(q):
     rows = query(f"""SELECT [단품(재공)코드] AS code, [단품(재공)컬러] AS color, MAX([단품(재공)명]) AS name, {SUMS}
         FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드]=?{more}
         GROUP BY [단품(재공)코드], [단품(재공)컬러] ORDER BY 2""", PLANT, code, *args)
-    reg = {r['color']: r for r in query(f"""SELECT 단품색상 AS color, 단품명칭 AS name, 공장판매가 AS registered, 표준구분 AS std, 사용구분 AS used
+    reg = {r['color']: r for r in query(f"""SELECT 단품색상 AS color, 단품명칭 AS name, 공장판매가 AS registered, 표준구분 AS std, 사용구분 AS used, 제품구분 AS grp
         FROM {MASTER} WHERE 회사=N'시디즈' AND {KIND} AND 단품코드=?""", code)}
     rows = [r for r in rows if r['color'] in reg]
     for r in rows:
         m = reg.get(r['color'], {})
-        r.update(name=m.get('name') or r['name'], registered=m.get('registered'), std=m.get('std'), used=m.get('used'))
+        r.update(name=m.get('name') or r['name'], registered=m.get('registered'), std=m.get('std'), used=m.get('used'), grp=m.get('grp'))
     return rows
 
 
@@ -110,7 +110,7 @@ def api_audit(q):
     if _audit['rows'] is None or time.time() - _audit['at'] > AUDIT_TTL:
         rows = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, {SUMS}
               FROM {COST} WHERE 사업장코드=? GROUP BY [단품(재공)코드], [단품(재공)컬러])
-            SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.사용구분 AS used, m.공장판매가 AS registered,
+            SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.사용구분 AS used, m.제품구분 AS grp, m.공장판매가 AS registered,
               m.최종변경일시 AS changedAt, c.material, c.labor, c.noPrice, c.loadedAt, CASE WHEN c.k IS NULL THEN 0 ELSE 1 END AS hasCost
             FROM {MASTER} m LEFT JOIN c ON c.k=m.단품코드 AND c.col=m.단품색상
             WHERE m.회사=N'시디즈' AND m.{KIND} AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택'
@@ -220,10 +220,10 @@ def export(folder):
         m AS (SELECT * FROM {MASTER} WHERE 회사=N'시디즈' AND {KIND})
         SELECT c.k AS 단품코드, c.col AS 색상, ISNULL(m.단품명칭, c.nm) AS 단품명칭, m.표준구분, m.사용구분, m.공장판매가 AS 등록공장판매가,
           CONVERT(char(10), m.최종변경일시, 23) AS 마스터변경일, c.material AS 재료비, c.labor AS 노무비, c.noPrice AS 단가없는자재, 1 AS 원가있음,
-          {flag} AS 점검대상, CONVERT(char(16), c.loadedAt, 120) AS 원가기준
+          {flag} AS 점검대상, CONVERT(char(16), c.loadedAt, 120) AS 원가기준, m.제품구분
         FROM c JOIN m ON m.단품코드=c.k AND m.단품색상=c.col
         UNION ALL
-        SELECT m.단품코드, m.단품색상, m.단품명칭, m.표준구분, m.사용구분, m.공장판매가, CONVERT(char(10), m.최종변경일시, 23), NULL, NULL, NULL, 0, 1, NULL FROM m
+        SELECT m.단품코드, m.단품색상, m.단품명칭, m.표준구분, m.사용구분, m.공장판매가, CONVERT(char(10), m.최종변경일시, 23), NULL, NULL, NULL, 0, 1, NULL, m.제품구분 FROM m
         WHERE {flag}=1 AND NOT EXISTS (SELECT 1 FROM {COST} p WHERE p.사업장코드=? AND p.[상품/제품/재공]=N'제품' AND p.[단품(재공)코드]=m.단품코드 AND p.[단품(재공)컬러]=m.단품색상)""", PLANT, PLANT)
     seen, rows = set(), []
     for r in items:   # 사별단품마스터에 같은 코드·색상이 두 줄이면 첫 줄만

@@ -16,7 +16,7 @@ KINDS = {
                            ('표준구분', 'std', 'text'), ('사용구분', 'used', 'text'), ('등록공장판매가', 'registered', 'float8'),
                            ('마스터변경일', 'changed_at', 'text'), ('재료비', 'material', 'float8'), ('노무비', 'labor', 'float8'),
                            ('단가없는자재', 'no_price', 'int'), ('원가있음', 'has_cost', 'int'), ('점검대상', 'audit', 'int'),
-                           ('원가기준', 'loaded_at', 'text')], ['code']),
+                           ('원가기준', 'loaded_at', 'text'), ('제품구분', 'grp', 'text')], ['code']),
     'bom': ('fp_bom', [('단품코드', 'item_code', 'text'), ('색상', 'item_color', 'text'), ('자재코드', 'code', 'text'),
                        ('자재컬러', 'color', 'text'), ('자재명칭', 'name', 'text'), ('구분', 'kind', 'text'),
                        ('소요량', 'qty', 'float8'), ('단가', 'price', 'float8'), ('금액', 'amount', 'float8')], ['item_code, item_color']),
@@ -56,7 +56,7 @@ def rows(sql, *args):
         raise NoData('원가 자료가 아직 없어요. 위 [원가 파일 올리기]로 올려 주세요')
 
 
-HEAD = '''code, color, name, material, labor, no_price AS "noPrice", loaded_at AS "loadedAt", registered, std, used'''
+HEAD = '''code, color, name, material, labor, no_price AS "noPrice", loaded_at AS "loadedAt", registered, std, used, grp'''
 
 
 def api_cost(q, need):

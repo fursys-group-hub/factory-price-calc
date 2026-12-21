@@ -787,6 +787,10 @@ async function api(path,params){
 function say(id,text,bad){const e=$(id);e.textContent=text;e.classList.toggle('bad',!!bad);}
 const signed=n=>`<span class="${n>0.5?'up':n<-0.5?'dn':''}">${n>0.5?'+':''}${fmt(n)}</span>`;
 const isOrd=r=>(r.std||'').includes('주문품');
+// 사별단품마스터 제품구분으로 브랜드를 나눈다: 시디즈=시디즈제품, 관계사=사무의자·일룸의자제품. 그 밖의 브랜드는 나누지 않음
+const GRP={sidiz:['시디즈제품'],assoc:['사무의자제품','일룸의자제품']};
+const brandOk=r=>!GRP[actId]||GRP[actId].includes(r.grp);
+const wrongBrand=(code,r)=>{const b=brands.find(b=>(GRP[b.id]||[]).includes(r.grp));return `${code}는 ${r.grp||'제품구분 없음'}이라 ${b?`[${b.name}] 브랜드를 골라 주세요`:'이 앱에서 다루지 않아요'}`;};
 const loaded=r=>r&&r.loadedAt?`원가 기준 ${r.loadedAt.replace('T',' ')}`:'';
 const onEnter=(ids,fn)=>ids.forEach(i=>$(i).addEventListener('keydown',e=>{if(e.key==='Enter')fn();}));
 
@@ -799,7 +803,8 @@ async function lookup(){
   if(!code)return say('lkMsg','단품코드를 넣어 주세요',true);
   say('lkMsg','조회 중…');
   try{
-    const got=await api('cost',{code,color});
+    const all=await api('cost',{code,color}),got=all.filter(brandOk);
+    if(all.length&&!got.length)return say('lkMsg',wrongBrand(code,all[0]),true);
     if(!got.length)return say('lkMsg','평택 원가가 없는 품목이에요. 단품코드와 색상을 확인해 주세요',true);
     got.forEach(r=>addRow({code:r.code,color:r.color,name:r.name||'',material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)}));
     refresh();
@@ -817,7 +822,7 @@ async function loadAudit(){
 }
 function auditRows(){
   const brand=actBrand();
-  return audit.map(r=>{
+  return audit.filter(brandOk).map(r=>{
     const ok=r.hasCost&&r.material>0&&r.labor>0&&!r.noPrice;
     const c=r.hasCost?calc({material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)},brand):null;
     const price=c?(isOrd(r)?c.op:c.cp):null;
@@ -897,7 +902,8 @@ async function loadSide(side){
   if(!code)return say(msg,'단품코드를 넣어 주세요',true);
   say(msg,'조회 중…');
   try{
-    const heads=await api('cost',{code,color});
+    const all=await api('cost',{code,color}),heads=all.filter(brandOk);
+    if(all.length&&!heads.length)return say(msg,wrongBrand(code,all[0]),true);
     if(!heads.length)return say(msg,side==='after'?'평택 원가가 아직 없어요. 기준품을 불러온 뒤 [기준품 BOM에서 시작]을 눌러 주세요':'평택 원가가 없는 품목이에요',true);
     if(heads.length>1)return say(msg,`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
     const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
