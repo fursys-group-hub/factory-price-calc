@@ -1,0 +1,141 @@
+# -*- coding: utf-8 -*-
+"""허브 배포본의 원가 저장소: 라인레코더와 같은 사내 DB(DATABASE_URL)의 fp_ 표.
+
+데이터링크는 이 PC에서만 열리므로, 이 PC가 뽑은 원가(server.py export 와 같은 칸)를 올려 두고 모두가 같이 본다.
+조회 결과 모양은 server.py 의 데이터링크 조회(api_*)와 같다 → 화면은 어느 쪽이든 그대로.
+"""
+import os
+
+import psycopg
+from psycopg_pool import ConnectionPool
+
+# 칸 이름(올리는 CSV 머리글) → DB 칸, 형식. 머리글은 server.py export 와 같아야 한다
+KINDS = {
+    'items': ('fp_items', [('단품코드', 'code', 'text'), ('색상', 'color', 'text'), ('단품명칭', 'name', 'text'),
+                           ('표준구분', 'std', 'text'), ('사용구분', 'used', 'text'), ('등록공장판매가', 'registered', 'float8'),
+                           ('마스터변경일', 'changed_at', 'text'), ('재료비', 'material', 'float8'), ('노무비', 'labor', 'float8'),
+                           ('단가없는자재', 'no_price', 'int'), ('원가있음', 'has_cost', 'int'), ('점검대상', 'audit', 'int'),
+                           ('원가기준', 'loaded_at', 'text')], ['code']),
+    'bom': ('fp_bom', [('단품코드', 'item_code', 'text'), ('색상', 'item_color', 'text'), ('자재코드', 'code', 'text'),
+                       ('자재컬러', 'color', 'text'), ('자재명칭', 'name', 'text'), ('구분', 'kind', 'text'),
+                       ('소요량', 'qty', 'float8'), ('단가', 'price', 'float8'), ('금액', 'amount', 'float8')], ['item_code, item_color']),
+    'mats': ('fp_mats', [('자재코드', 'code', 'text'), ('색상', 'color', 'text'), ('자재명', 'name', 'text'),
+                         ('거래처', 'vendor', 'text'), ('단가', 'price', 'float8')], ['code']),
+}
+KIND_NAME = {'items': '품목', 'bom': 'BOM', 'mats': '자재단가'}
+
+
+class NoData(Exception):
+    pass
+
+
+def ready():
+    return bool(os.environ.get('DATABASE_URL'))
+
+
+_pool = None
+
+
+def connect():
+    """접속은 모아 두고 다시 쓴다 (라인레코더 pg Pool과 같은 방식). 요청마다 새로 붙으면 풀러 접속이 가끔 15초씩 멈춘다"""
+    global _pool
+    if _pool is None:
+        _pool = ConnectionPool(os.environ['DATABASE_URL'], min_size=1, max_size=4, kwargs={'connect_timeout': 15},
+                               check=ConnectionPool.check_connection, open=True)
+    return _pool.connection()
+
+
+def rows(sql, *args):
+    try:
+        with connect() as cn:
+            cur = cn.execute(sql, args)
+            cols = [d.name for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+    except psycopg.errors.UndefinedTable:
+        raise NoData('원가 자료가 아직 없어요. 위 [원가 파일 올리기]로 올려 주세요')
+
+
+HEAD = '''code, color, name, material, labor, no_price AS "noPrice", loaded_at AS "loadedAt", registered, std, used'''
+
+
+def api_cost(q, need):
+    code, color = need(q, 'code'), q.get('color', '')
+    return rows(f"SELECT {HEAD} FROM fp_items WHERE code=%s AND has_cost=1 AND (%s='' OR color=%s) ORDER BY color", code, color, color)
+
+
+def api_bom(q, need):
+    code, color = need(q, 'code'), need(q, 'color')
+    got = rows("""SELECT code, coalesce(color, '') AS color, name, CASE WHEN kind='가공비' THEN 'labor' ELSE 'material' END AS kind, qty, price, amount
+        FROM fp_bom WHERE item_code=%s AND item_color=%s ORDER BY kind DESC, amount DESC NULLS LAST, code""", code, color)
+    if not got and rows("SELECT 1 FROM fp_items WHERE code=%s AND color=%s AND has_cost=1", code, color):
+        raise NoData('올린 원가 자료의 BOM에는 사용·개발 품목과 주문품의 기준품만 들어 있어요')
+    return got
+
+
+def api_material(q, need):
+    code = need(q, 'code')
+    return rows("SELECT code, color, name, vendor, price FROM fp_mats WHERE code IN (%s, %s) ORDER BY color", code, code + '-R000')
+
+
+def api_base(q, need):
+    code = need(q, 'code')
+    r = rows("SELECT name FROM fp_items WHERE code=%s LIMIT 1", code)
+    guess = (r[0]['name'] or '').split('-')[0].split('(')[0].strip().upper() if r else ''
+    if not guess or guess == code:
+        return []
+    return rows("SELECT code, color FROM fp_items WHERE code=%s AND has_cost=1 ORDER BY color", guess)
+
+
+def api_audit(q, need):
+    return rows(f"""SELECT {HEAD}, changed_at AS "changedAt", has_cost AS "hasCost" FROM fp_items WHERE audit=1 ORDER BY code, color""")
+
+
+def info():
+    try:
+        got = rows("SELECT kind, n, loaded_at AS \"loadedAt\", to_char(uploaded_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS \"uploadedAt\" FROM fp_meta")
+    except NoData:
+        got = []
+    return {r['kind']: r for r in got}
+
+
+def _val(v, typ):
+    if v is None or v == '':
+        return None
+    return float(v) if typ == 'float8' else int(float(v)) if typ == 'int' else v.replace('\x00', '')
+
+
+def upload(body):
+    """올리기는 3단계: start(임시 표) → rows(여러 번) → finish(바꿔치기). 바꿔치기 전까지 기존 자료를 그대로 본다"""
+    kind, step = body.get('kind'), body.get('step')
+    if kind not in KINDS or step not in ('start', 'rows', 'finish'):
+        raise ValueError('kind·step 값을 확인해 주세요')
+    table, cols, idx = KINDS[kind]
+    new = table + '_new'
+    with connect() as cn:
+        if step == 'start':
+            cn.execute(f"DROP TABLE IF EXISTS {new}")
+            cn.execute(f"CREATE TABLE {new} ({', '.join(f'{c} {t}' for _, c, t in cols)})")
+            return {'ok': True}
+        if step == 'rows':
+            head = body.get('head') or []
+            miss = [h for h, _, _ in cols if h not in head]
+            if miss:
+                raise ValueError(f'{KIND_NAME[kind]} 파일에 칸이 없어요: {", ".join(miss)}')
+            pos = [head.index(h) for h, _, _ in cols]
+            data = body.get('rows') or []
+            with cn.cursor().copy(f"COPY {new} ({', '.join(c for _, c, _ in cols)}) FROM STDIN") as cp:
+                for r in data:
+                    cp.write_row([_val(r[i] if i < len(r) else None, t) for i, (_, _, t) in zip(pos, cols)])
+            return {'ok': True, 'rows': len(data)}
+        n = cn.execute(f"SELECT count(*) FROM {new}").fetchone()[0]
+        if not n:
+            raise ValueError(f'{KIND_NAME[kind]} 자료가 비어 있어요')
+        loaded = cn.execute(f"SELECT max(loaded_at) FROM {new}").fetchone()[0] if kind == 'items' else None
+        cn.execute(f"DROP TABLE IF EXISTS {table}")
+        cn.execute(f"ALTER TABLE {new} RENAME TO {table}")
+        for i, c in enumerate(idx):
+            cn.execute(f"CREATE INDEX {table}_i{i} ON {table} ({c})")
+        cn.execute("""CREATE TABLE IF NOT EXISTS fp_meta (kind text PRIMARY KEY, n int, loaded_at text, uploaded_at timestamptz)""")
+        cn.execute("""INSERT INTO fp_meta VALUES (%s, %s, %s, now()) ON CONFLICT (kind)
+            DO UPDATE SET n=excluded.n, loaded_at=coalesce(excluded.loaded_at, fp_meta.loaded_at), uploaded_at=now()""", (kind, n, loaded))
+        return {'ok': True, 'rows': n}

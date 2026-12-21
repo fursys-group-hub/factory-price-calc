@@ -1,13 +1,15 @@
-# 정적 웹페이지(index.html)를 사내 서버에서 보여주기 위한 표준 Dockerfile
-FROM nginx:alpine
+# 공장판매가 앱: index.html + 원가 조회 서버(server.py)
+# 허브에서는 DATABASE_URL(라인레코더와 같은 사내 DB)의 원가를 읽는다. 원가는 이 PC에서 `python server.py push`로 올린다
+FROM python:3.12-slim
 
-# 정적 파일을 nginx 기본 웹 루트로 복사
-COPY index.html /usr/share/nginx/html/
+WORKDIR /app
+RUN pip install --no-cache-dir "psycopg[binary,pool]==3.3.*"
+COPY index.html server.py store.py ./
 
+ENV HOST=0.0.0.0 PORT=80 PYTHONUNBUFFERED=1
 EXPOSE 80
 
-# 상태 점검: / 경로가 정상 응답하는지 확인
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -q --spider http://localhost/ || exit 1
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost/api/info', timeout=2)" || exit 1
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["python", "server.py"]

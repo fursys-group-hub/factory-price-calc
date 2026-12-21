@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
-"""공장판매가 앱 서버: index.html + 데이터링크(FGDW) 조회 API. 조회만 하고 쓰지 않는다.
+"""공장판매가 앱 서버: index.html + 원가 조회 API.
 
-계정: 환경변수 DW_USER · DW_PASSWORD, 없으면 DW_ENV_FILE(기본 .env.local)에서 읽는다. 브라우저로 보내지 않는다.
-실행: python server.py [포트]   (이 PC에서만 열림: 127.0.0.1)
-원가 파일: python server.py export [폴더]   (기본 다운로드 폴더) → 허브 앱 [원가 파일 올리기]에 3개를 함께 올림
+두 가지로 돈다 (화면은 같다)
+- 이 PC: 데이터링크(FGDW)를 바로 조회. 계정은 환경변수 DW_USER · DW_PASSWORD, 없으면 DW_ENV_FILE(기본 .env.local)
+- 허브 배포본: 환경변수 DATABASE_URL(라인레코더와 같은 사내 DB)의 fp_ 표를 조회 (store.py). 원가는 이 PC가 올림
+
+명령 (이 PC)
+  python server.py [포트]          화면 + 데이터링크 조회 (127.0.0.1)
+  python server.py export [폴더]   원가 파일 3개(CSV)를 만든다 (기본 다운로드 폴더)
+  python server.py push            원가를 뽑아 허브 앱에 바로 올린다. .env.local 의 FP_HUB_SESSION(이 앱에 로그인한 쿠키 __hub_session) 필요
 """
 import csv, datetime as dt, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-
-import pyodbc
 
 HERE = Path(__file__).resolve().parent
 COST = 'sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01'
@@ -28,7 +31,7 @@ def settings():
             if '=' in line and not line.strip().startswith('#'):
                 k, v = line.split('=', 1)
                 e[k.strip()] = v.strip()
-    e.update({k: v for k, v in os.environ.items() if k.startswith('DW_')})
+    e.update({k: v for k, v in os.environ.items() if k.startswith(('DW_', 'FP_'))})
     return e
 
 
@@ -36,6 +39,7 @@ def query(sql, *args):
     e = settings()
     if not e.get('DW_USER') or not e.get('DW_PASSWORD'):
         raise RuntimeError('데이터링크 계정(DW_USER, DW_PASSWORD)이 설정되지 않았어요')
+    import pyodbc   # 이 PC 전용. 허브 배포본에는 없다
     cn = pyodbc.connect(
         f"DRIVER={{{e.get('DW_DRIVER', 'SQL Server')}}};SERVER={e.get('DW_HOST', '192.9.201.23')},{e.get('DW_PORT', '1672')};"
         f"DATABASE={e.get('DW_DB', 'fgdw')};UID={e['DW_USER']};PWD={e['DW_PASSWORD']}", timeout=20)
@@ -123,7 +127,16 @@ def need(q, k):
     return v
 
 
-API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit}
+import importlib.util
+# 허브: 사내 DB · 이 PC: 데이터링크 · 둘 다 없으면(허브에 DATABASE_URL 미설정) 조회 없이 표 붙여넣기만
+MODE = 'db' if os.environ.get('DATABASE_URL') else 'dw' if importlib.util.find_spec('pyodbc') else 'none'
+if MODE == 'db':
+    import store
+    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit}
+elif MODE == 'none':
+    API = {}
+else:
+    API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit}
 
 
 def plain(v):
@@ -145,20 +158,44 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ('/', '/index.html'):
             return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+        if u.path == '/api/info':
+            return self.reply(200, {'mode': MODE, **({'data': store.info()} if MODE == 'db' else {})})
         fn = API.get(u.path)
         if not fn:
             return self.send(404, b'{"error":"not found"}', 'application/json')
         q = {k: v[0].strip().upper() for k, v in parse_qs(u.query).items()}
         try:
-            status, out = 200, {'rows': fn(q)}
-        except BadInput as e:
-            status, out = 400, {'error': str(e)}
-        except RuntimeError as e:
-            status, out = 503, {'error': str(e)}
-        except pyodbc.Error as e:
-            print('DB 오류:', e.args[0], file=sys.stderr)   # 접속 정보가 섞일 수 있어 코드만 남긴다
-            status, out = 502, {'error': f'데이터링크 조회에 실패했어요 ({e.args[0]}). 사내망·등록 IP를 확인해 주세요'}
+            status, out = 200, {'rows': fn(q, need) if MODE == 'db' else fn(q)}
+        except Exception as e:
+            status, out = fail(e)
+        self.reply(status, out)
+
+    def reply(self, status, out):
         self.send(status, json.dumps(out, ensure_ascii=False, default=plain).encode('utf-8'), 'application/json; charset=utf-8')
+
+    def do_POST(self):
+        if urlparse(self.path).path != '/api/upload' or MODE != 'db':
+            return self.send(404, b'{"error":"not found"}', 'application/json')
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            if n > 30_000_000:
+                raise BadInput('한 번에 보내는 양이 너무 커요')
+            status, out = 200, store.upload(json.loads(self.rfile.read(n) or b'{}'))
+        except ValueError as e:   # json 오류 포함
+            status, out = 400, {'error': str(e)}
+        except Exception as e:
+            status, out = fail(e)
+        self.reply(status, out)
+
+
+def fail(e):
+    if isinstance(e, BadInput):
+        return 400, {'error': str(e)}
+    if isinstance(e, RuntimeError) or type(e).__name__ == 'NoData':
+        return 503, {'error': str(e)}
+    code = e.args[0] if type(e).__module__.startswith('pyodbc') and e.args else type(e).__name__
+    print('조회 오류:', code, file=sys.stderr)   # 접속 정보가 섞일 수 있어 종류만 남긴다
+    return 502, {'error': f'원가 조회에 실패했어요 ({code})' + ('. 사내망·등록 IP를 확인해 주세요' if MODE == 'dw' else '')}
 
 
 def base_guess(name):
@@ -210,12 +247,56 @@ def export(folder):
                 w.writerow(['' if v is None else (('%.4f' % v).rstrip('0').rstrip('.') if isinstance(v, float) else str(v).replace('\x00', '')) for v in r.values()])
         print(f'{path.name}: {len(data):,}행 · {path.stat().st_size / 1e6:.1f}MB')
     print(f'{time.time() - t:.0f}초 → {out}')
+    return day
+
+
+def push():
+    """원가를 뽑아 허브 앱에 올린다 (화면의 [원가 파일 올리기]와 같은 API). 올리는 동안에도 앱은 이전 자료를 보여 준다"""
+    import tempfile, urllib.error, urllib.request
+    e = settings()
+    session, app = e.get('FP_HUB_SESSION'), e.get('FP_APP_URL', 'https://factory-price-calc.app1.hub.fursys.com').rstrip('/')
+    if not session:
+        sys.exit('.env.local 에 FP_HUB_SESSION= (공장판매가 앱에 로그인한 브라우저의 __hub_session 쿠키 값)을 넣어 주세요')
+
+    def call(body):
+        req = urllib.request.Request(app + '/api/upload', json.dumps(body, ensure_ascii=False).encode('utf-8'), method='POST',
+                                     headers={'Content-Type': 'application/json', 'Cookie': f'__hub_session={session}'})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                text = r.read().decode('utf-8')
+        except urllib.error.HTTPError as x:
+            text = x.read().decode('utf-8', 'replace')
+            if x.code in (401, 403):
+                sys.exit('허브 로그인이 끝났어요. 앱에 다시 로그인해 __hub_session 값을 .env.local 의 FP_HUB_SESSION 에 새로 넣어 주세요')
+        try:
+            j = json.loads(text)
+        except ValueError:
+            sys.exit('앱이 JSON이 아닌 응답을 줬어요 (로그인 화면일 수 있어요). 멈춥니다')
+        if not j.get('ok'):
+            sys.exit(f"올리기 실패: {j.get('error', j)}")
+        return j
+
+    with tempfile.TemporaryDirectory() as tmp:
+        day = export(tmp)
+        for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
+            with open(Path(tmp) / f'공장판매가_원가_{name}_{day}.csv', encoding='utf-8-sig', newline='') as f:
+                rd = csv.reader(f)
+                head = next(rd)
+                data = list(rd)
+            call({'kind': kind, 'step': 'start'})
+            for i in range(0, len(data), 5000):
+                call({'kind': kind, 'step': 'rows', 'head': head, 'rows': data[i:i + 5000]})
+            print(f"{name}: {call({'kind': kind, 'step': 'finish'})['rows']:,}행 올림")
+    print('완료 →', app)
 
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'export':
         export(sys.argv[2] if len(sys.argv) > 2 else Path.home() / 'Downloads')
         sys.exit()
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
-    print(f'http://localhost:{port}')
-    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+    if len(sys.argv) > 1 and sys.argv[1] == 'push':
+        push()
+        sys.exit()
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get('PORT', 8790))
+    print(f'http://localhost:{port} ({"사내 DB" if MODE == "db" else "데이터링크"})')
+    ThreadingHTTPServer((os.environ.get('HOST', '127.0.0.1'), port), Handler).serve_forever()
