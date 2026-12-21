@@ -908,6 +908,11 @@ async function loadSide(side){
     const all=await api('cost',{code,color}),heads=all.filter(brandOk);
     if(all.length&&!heads.length)return say(msg,wrongBrand(code,all[0]),true);
     if(!heads.length)return say(msg,side==='after'?'평택 원가가 아직 없어요. 기준품을 불러온 뒤 [기준품 BOM에서 시작]을 눌러 주세요':'평택 원가가 없는 품목이에요',true);
+    if(side==='after'&&!isOrd(heads[0])){   // 표준품을 주문품 칸에 넣었으면: 아직 코드가 없는 주문품의 기준품으로 본다
+      $('baseCode').value=code;$('baseColor').value=color;$('afterCode').value='';$('afterColor').value='';cmp.after=null;
+      await loadSide('base');
+      return say(msg,`${code}는 표준품이라 기준품으로 불러왔어요. 색상을 확인하고 [기준품 BOM에서 시작]을 눌러 주세요`);
+    }
     if(heads.length>1)return say(msg,`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
     const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
     cmp[side]={...h,lines};
