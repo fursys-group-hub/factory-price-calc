@@ -868,7 +868,7 @@ function saveCsv(list){
 }
 
 /* ── 주문품 비교 ── */
-let cmp={base:null,after:null,quote:'',only:true};
+let cmp={base:null,after:null,quote:'',only:true,req:{no:'',text:'',kind:'수출'}},hist={q:'',rows:null};
 // 같은 자재가 여러 줄이면 합쳐서 비교한다
 function mergeLines(ls){
   const m=new Map();
@@ -942,10 +942,61 @@ async function addMaterial(){
 }
 function renderCmp(){
   const side=(k,label,extra)=>`<div class="bar"><b>${label}</b><input id="${k}Code" placeholder="단품코드" value="${esc(cmp[k]?cmp[k].code:($(k+'Code')||{}).value||'')}"><input id="${k}Color" placeholder="색상" value="${esc(cmp[k]?cmp[k].color:($(k+'Color')||{}).value||'')}"><button class="btn btn-p" id="${k}Btn">불러오기</button>${extra||''}<span class="note" id="${k}Msg">${esc(cmp[k]?cmp[k].name||'':'')}</span></div>`;
-  $('viewCmp').innerHTML=`<div class="panel">${side('after','주문품','<button class="btn" id="fromBase">기준품 BOM에서 시작</button>')}${side('base','기준품')}</div><div id="cmpOut"></div>`;
+  const r=cmp.req;
+  $('viewCmp').innerHTML=`<div class="panel"><div class="bar"><b>의뢰</b><input id="reqNo" placeholder="의뢰번호" value="${esc(r.no)}"><input id="reqText" placeholder="의뢰내용 (예: 팔걸이 제거, 헤드 추가)" value="${esc(r.text)}" style="flex:1;min-width:280px">
+      <select id="reqKind" aria-label="주문품 구분">${['수출','내수'].map(k=>`<option${r.kind===k?' selected':''}>${k}</option>`).join('')}</select></div>
+    ${side('after','주문품','<button class="btn" id="fromBase">기준품 BOM에서 시작</button>')}${side('base','기준품')}</div><div id="cmpOut"></div>
+    <div class="panel" style="margin-top:16px"><div class="bar"><b>점검 기록</b><input id="histQ" placeholder="의뢰번호·의뢰내용·단품코드 찾기" value="${esc(hist.q)}" style="min-width:280px"><span class="note" id="histMsg"></span></div><div id="histOut"></div></div>`;
+  $('reqNo').addEventListener('input',e=>{r.no=e.target.value.trim();});
+  $('reqText').addEventListener('input',e=>{r.text=e.target.value;});
+  $('reqKind').addEventListener('change',e=>{r.kind=e.target.value;renderCmpResult();});
+  let t;$('histQ').addEventListener('input',e=>{hist.q=e.target.value.trim();clearTimeout(t);t=setTimeout(loadHist,300);});
+  loadHist();
   ['after','base'].forEach(k=>{$(k+'Btn').addEventListener('click',()=>{if(k==='after')cmp.base=null;loadSide(k);});onEnter([k+'Code',k+'Color'],()=>$(k+'Btn').click());});
   $('fromBase').addEventListener('click',startFromBase);
   renderCmpResult();
+}
+async function jsonCall(url,opt){
+  let res,j=null;
+  try{res=await fetch(url,opt);}catch(e){throw Error('서버에 연결하지 못했어요');}
+  try{j=await res.json();}catch(e){throw Error(`JSON이 아닌 응답이에요 (${res.status}). 다시 로그인해 주세요`);}
+  if(res.status===404)throw Error('점검 기록은 허브 앱(사내 DB 연결)에서만 저장·조회돼요');
+  if(!res.ok)throw Error(j.error||`실패 (${res.status})`);
+  return j;
+}
+async function saveQuote(){
+  if(!cmp.req.no)return say('saveMsg','위 [의뢰]에 의뢰번호를 넣어 주세요',true);
+  const c=cmp.calc,quote=pn(cmp.quote.replace(/[^\d.,]/g,''))||null;
+  say('saveMsg','저장 중…');
+  try{
+    await jsonCall('/api/quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      reqNo:cmp.req.no,reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name,
+      afterCode:cmp.after.code,afterColor:cmp.after.color,baseCode:cmp.base.code,baseColor:cmp.base.color,
+      price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,
+      data:{brand:actId,req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after}})});
+    say('saveMsg',`저장했어요 · ${cmp.req.no}`);hist.q='';if($('histQ'))$('histQ').value='';loadHist();
+  }catch(e){say('saveMsg',e.message,true);}
+}
+async function loadHist(){
+  if(!$('histOut'))return;
+  try{
+    const rows=(await jsonCall('/api/quotes?'+new URLSearchParams({q:hist.q}))).rows;
+    say('histMsg',rows.length?`${fmt(rows.length)}건${rows.length>=300?' (최근 300건)':''} · 같은 의뢰를 다시 저장하면 새 줄로 쌓여요`:hist.q?'찾은 기록이 없어요':'아직 저장한 기록이 없어요');
+    $('histOut').innerHTML=rows.length?`<div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>저장 시각</th><th>의뢰번호</th><th>의뢰내용</th><th>구분</th><th>요율</th><th>주문품</th><th>기준품</th><th>주문품 단가</th><th>CU+ 견적</th><th>차이</th><th>바뀐 자재</th><th>저장한 사람</th><th></th></tr></thead><tbody>
+      ${rows.map(h=>`<tr><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
+        <td>${esc(h.afterCode)}-${esc(h.afterColor)}</td><td>${esc(h.baseCode)}-${esc(h.baseColor)}</td><td class="r">${h.price?fmt(h.price):'-'}</td><td class="r">${h.quote?fmt(h.quote):'-'}</td>
+        <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td><td><button class="x" data-open="${h.id}">열기</button></td></tr>`).join('')}
+      </tbody></table></div>`:'';
+    $('histOut').querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>openQuote(b.dataset.open)));
+  }catch(e){say('histMsg',e.message,true);$('histOut').innerHTML='';}
+}
+async function openQuote(id){
+  try{
+    const h=(await jsonCall('/api/quote?id='+id)).rows[0],d=h.data||{};
+    if(d.brand&&brands.some(b=>b.id===d.brand)){actId=d.brand;renderBTabs();}
+    cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true};
+    renderCmp();say('afterMsg',`${h.savedAt}에 저장한 기록을 열었어요 (원가는 그때 기준)`);window.scrollTo(0,0);
+  }catch(e){say('histMsg',e.message,true);}
 }
 const ST={'추가':'add','삭제':'del','색상 변경':'chg','수량·단가':'chg','같음':''};
 function renderCmpResult(){
@@ -954,15 +1005,23 @@ function renderCmpResult(){
   const brand=actBrand(),bt=totals(cmp.base.lines),at=totals(cmp.after.lines);
   const bc=calc({...bt,isOrder:true},brand),ac=calc({...at,isOrder:true},brand);
   const d=diffLines(cmp.base.lines,cmp.after.lines),shown=cmp.only?d.filter(x=>x.st!=='같음'):d;
-  const quote=pn(cmp.quote.replace(/[^\d.,]/g,''));
+  // 수출: 주문품 원가로 공장판매가를 다시 계산해 +5% · 내수: 기준품 등록 공장판매가에 재료비·노무비 변동액을 더하고 +5%
+  const up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
+  const dom0=reg&&round100(reg*up),dom=reg&&round100((reg+at.material-bt.material+at.labor-bt.labor)*up);
+  const pick=cmp.req.kind==='내수'?dom:ac.op;
+  cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
+  const prow=(k,t,b,a)=>`<tr${cmp.req.kind===k?' style="font-weight:700;background:#f3faf6"':''}><td class="l">${t}</td><td class="r">${b?fmt(b):'-'}</td><td class="r">${a?fmt(a):'-'}</td><td class="r">${b&&a?signed(a-b):'-'}</td></tr>`;
   const row=(t,b,a)=>`<tr><td class="l">${t}</td><td class="r">${fmt(b)}</td><td class="r">${fmt(a)}</td><td class="r">${signed(a-b)}</td></tr>`;
-  const reg=x=>x.registered>0?fmt(x.registered):'-';
+  const regTxt=x=>x.registered>0?fmt(x.registered):'-';
   out.innerHTML=`
     <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>${esc(brand.name)} 요율</th><th>기준품 ${esc(cmp.base.code)}-${esc(cmp.base.color)}</th><th>주문품 ${esc(cmp.after.code)}-${esc(cmp.after.color)}${cmp.after.edited||cmp.after.draft?' (수정 중)':''}</th><th>차이</th></tr></thead><tbody>
-      ${row('재료비',bt.material,at.material)}${row('노무비',bt.labor,at.labor)}${row('공장판매가 (표준품 식)',bc.cp,ac.cp)}${row(`주문품 가격 (+${brand.order}%)`,bc.op,ac.op)}
-      <tr><td class="l">등록 공장판매가</td><td class="r">${reg(cmp.base)}</td><td class="r">${reg(cmp.after)}</td><td class="r">${cmp.base.registered>0&&cmp.after.registered>0?signed(cmp.after.registered-cmp.base.registered):'-'}</td></tr>
+      ${row('재료비',bt.material,at.material)}${row('노무비',bt.labor,at.labor)}${row('공장판매가 (현재 원가로 계산)',bc.cp,ac.cp)}
+      <tr><td class="l">등록 공장판매가</td><td class="r">${regTxt(cmp.base)}</td><td class="r">${regTxt(cmp.after)}</td><td class="r">${cmp.base.registered>0&&cmp.after.registered>0?signed(cmp.after.registered-cmp.base.registered):'-'}</td></tr>
+      ${prow('수출',`수출 주문품 단가 · 현재 원가로 재계산 +${brand.order}%`,bc.op,ac.op)}
+      ${prow('내수',`내수 주문품 단가 · 기준품 등록가 + 재료비·노무비 변동 +${brand.order}%`,dom0,dom)}
     </tbody></table></div>
-    <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span></div></div>
+    <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span>
+      <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div></div>
     <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button><span class="note" id="mMsg"></span></div>
     <div class="bar"><label><input type="checkbox" id="onlyChg"${cmp.only?' checked':''}> 달라진 것만 (${d.filter(x=>x.st!=='같음').length} / ${d.length})</label><button class="btn" id="toCalc">산출표에 넣기</button></div>
     <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>변경</th><th>구분</th><th>자재코드</th><th>색상</th><th>자재명</th><th>기준 금액</th><th>수량</th><th>단가</th><th>수정 후 금액</th><th>차이</th><th></th></tr></thead><tbody>
@@ -975,12 +1034,15 @@ function renderCmpResult(){
     </tbody></table></div>`;
   const showQuote=()=>{
     const v=pn(cmp.quote.replace(/[^\d.,]/g,''));
-    if(!v)return say('cuMsg','주문품 가격과 비교해요');
-    const g=v-ac.op;say('cuMsg',g===0?'주문품 가격과 같아요':`주문품 가격 ${fmt(ac.op)}원보다 ${fmt(Math.abs(g))}원 ${g>0?'높아요':'낮아요'} (${g>0?'+':''}${(g/ac.op*100).toFixed(1)}%)`,g<0);
+    const k=cmp.req.kind;
+    if(!pick)return say('cuMsg','기준품 등록 공장판매가가 없어 내수 단가를 낼 수 없어요',true);
+    if(!v)return say('cuMsg',`${k} 주문품 단가와 비교해요`);
+    const g=v-pick;say('cuMsg',g===0?`${k} 주문품 단가와 같아요`:`${k} 주문품 단가 ${fmt(pick)}원보다 ${fmt(Math.abs(g))}원 ${g>0?'높아요':'낮아요'} (${g>0?'+':''}${(g/pick*100).toFixed(1)}%)`,g<0);
   };
   showQuote();
   $('cuQ').addEventListener('input',e=>{cmp.quote=e.target.value;showQuote();});
   $('onlyChg').addEventListener('change',e=>{cmp.only=e.target.checked;renderCmpResult();});
+  $('saveQ').addEventListener('click',saveQuote);
   $('mBtn').addEventListener('click',addMaterial);onEnter(['mCode','mColor'],addMaterial);
   $('toCalc').addEventListener('click',()=>{addRow({code:cmp.after.code,color:cmp.after.color,name:cmp.after.name||'',...at,isOrder:true});setView('calc');});
   out.querySelectorAll('.cell-i').forEach(i=>i.addEventListener('change',()=>{

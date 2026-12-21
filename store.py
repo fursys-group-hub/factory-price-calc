@@ -7,6 +7,7 @@
 import os
 
 import psycopg
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 # 칸 이름(올리는 CSV 머리글) → DB 칸, 형식. 머리글은 server.py export 와 같아야 한다
@@ -139,3 +140,50 @@ def upload(body):
         cn.execute("""INSERT INTO fp_meta VALUES (%s, %s, %s, now()) ON CONFLICT (kind)
             DO UPDATE SET n=excluded.n, loaded_at=coalesce(excluded.loaded_at, fp_meta.loaded_at), uploaded_at=now()""", (kind, n, loaded))
         return {'ok': True, 'rows': n}
+
+
+# ── 주문품 단가 점검 기록: 의뢰번호로 나중에 찾아본다. 같은 의뢰를 다시 저장하면 새 줄로 쌓인다 (이력) ──
+QUOTE_COLS = [('reqNo', 'req_no'), ('reqText', 'req_text'), ('kind', 'kind'), ('brand', 'brand'),
+              ('afterCode', 'after_code'), ('afterColor', 'after_color'), ('baseCode', 'base_code'), ('baseColor', 'base_color'),
+              ('price', 'price'), ('exportPrice', 'export_price'), ('domesticPrice', 'domestic_price'), ('quote', 'quote'),
+              ('changes', 'changes')]
+LIST = """id, to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt", saved_by AS "savedBy",
+    req_no AS "reqNo", req_text AS "reqText", kind, brand, after_code AS "afterCode", after_color AS "afterColor",
+    base_code AS "baseCode", base_color AS "baseColor", price, export_price AS "exportPrice", domestic_price AS "domesticPrice",
+    quote, changes"""
+
+
+def _quotes_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_quotes (id bigserial PRIMARY KEY, saved_at timestamptz NOT NULL DEFAULT now(), saved_by text,
+        req_no text NOT NULL, req_text text, kind text, brand text, after_code text, after_color text, base_code text, base_color text,
+        price float8, export_price float8, domestic_price float8, quote float8, changes text, data jsonb)""")
+
+
+def api_quotes(q, need):
+    with connect() as cn:
+        _quotes_table(cn)
+        word = '%' + q.get('q', '').replace('%', '') + '%'
+        cur = cn.execute(f"""SELECT {LIST} FROM fp_quotes
+            WHERE req_no ILIKE %s OR req_text ILIKE %s OR after_code ILIKE %s OR base_code ILIKE %s
+            ORDER BY saved_at DESC LIMIT 300""", (word, word, word, word))
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def api_quote(q, need):
+    got = rows(f"SELECT {LIST}, data FROM fp_quotes WHERE id=%s", int(need(q, 'id')))
+    if not got:
+        raise NoData('그 기록을 찾지 못했어요')
+    return got
+
+
+def save_quote(body, user):
+    if not str(body.get('reqNo') or '').strip():
+        raise ValueError('의뢰번호를 넣어 주세요')
+    vals = [body.get(k) for k, _ in QUOTE_COLS]
+    with connect() as cn:
+        _quotes_table(cn)
+        new = cn.execute(f"""INSERT INTO fp_quotes (saved_by, {', '.join(c for _, c in QUOTE_COLS)}, data)
+            VALUES (%s, {', '.join(['%s'] * len(QUOTE_COLS))}, %s) RETURNING id""",
+                         [user] + vals + [Jsonb(body.get('data'))]).fetchone()[0]
+    return {'ok': True, 'id': new}

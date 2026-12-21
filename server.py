@@ -132,7 +132,8 @@ import importlib.util
 MODE = 'db' if os.environ.get('DATABASE_URL') else 'dw' if importlib.util.find_spec('pyodbc') else 'none'
 if MODE == 'db':
     import store
-    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit}
+    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit,
+           '/api/quotes': store.api_quotes, '/api/quote': store.api_quote}
 elif MODE == 'none':
     API = {}
 else:
@@ -174,13 +175,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps(out, ensure_ascii=False, default=plain).encode('utf-8'), 'application/json; charset=utf-8')
 
     def do_POST(self):
-        if urlparse(self.path).path != '/api/upload' or MODE != 'db':
+        path = urlparse(self.path).path
+        if path not in ('/api/upload', '/api/quotes') or MODE != 'db':
             return self.send(404, b'{"error":"not found"}', 'application/json')
         try:
             n = int(self.headers.get('Content-Length') or 0)
             if n > 30_000_000:
                 raise BadInput('한 번에 보내는 양이 너무 커요')
-            status, out = 200, store.upload(json.loads(self.rfile.read(n) or b'{}'))
+            body = json.loads(self.rfile.read(n) or b'{}')
+            # 저장한 사람: AI Playground SSO 프록시가 넣어 주는 사용자 (이 PC에서는 없음)
+            status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_quote(body, self.headers.get('X-Auth-User-Id')))
         except ValueError as e:   # json 오류 포함
             status, out = 400, {'error': str(e)}
         except Exception as e:
