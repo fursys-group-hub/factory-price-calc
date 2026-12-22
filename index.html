@@ -954,6 +954,7 @@ async function loadBase(){
     if(!heads.length)return say('baseMsg','평택 원가가 없는 품목이에요',true);
     if(heads.length>1)return say('baseMsg',`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
     const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
+    if(!lines.length)return say('baseMsg',h.used==='단종'?`${h.code}-${h.color}는 BOM을 넣지 않은 단종 품목이에요. 단종 주문품은 최근 5년 안에 단종된 것만 BOM이 있어요`:'원가 BOM이 없는 품목이에요',true);
     cmp.base={...h,lines};
     cmp.after={...cmp.base,registered:null,draft:true,lines:lines.map(l=>({...l}))};
     cmp.only=false;   // 처음엔 다 같으니 전체 줄을 보여 줘야 뺄 자재를 고를 수 있다

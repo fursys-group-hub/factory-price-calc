@@ -225,6 +225,9 @@ def fail(e):
     return 502, {'error': f'원가 조회에 실패했어요 ({code})' + ('. 사내망·등록 IP를 확인해 주세요' if MODE == 'dw' else '')}
 
 
+DISC_FROM = f'{dt.date.today().year - 4}-01-01'   # 단종 주문품 BOM은 이 날 이후 단종(마스터 변경)된 것만
+
+
 def base_guess(name):
     # 주문품 명칭 앞부분(예: 'CHN6200C-팔걸이 제거')의 기준 단품코드. 화면의 기준품 찾기와 같은 규칙
     return (name or '').split('-')[0].split('(')[0].strip().upper()
@@ -256,6 +259,9 @@ def export(folder):
     keep = {r['단품코드'] for r in items if r['사용구분'] in ('사용', '개발')}
     bases = {base_guess(r['단품명칭']) for r in items if r['사용구분'] in ('사용', '개발') and '주문품' in (r['표준구분'] or '')}
     keep |= {b for b in bases if b} & {r['단품코드'] for r in items}
+    # + 최근 5년(마스터 변경일 기준) 단종된 주문품: 같은 의뢰가 다시 오면 그 BOM을 복사해 단가를 낸다 (약 10만 줄)
+    keep |= {r['단품코드'] for r in items if r['사용구분'] == '단종' and '주문품' in (r['표준구분'] or '')
+             and r['제품구분'] in ('시디즈제품', '사무의자제품', '일룸의자제품') and (r['마스터변경일'] or '') >= DISC_FROM}
     keep = sorted(keep)
     lines = []
     for i in range(0, len(keep), 500):

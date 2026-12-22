@@ -69,7 +69,7 @@ def api_bom(q, need):
     got = rows("""SELECT code, coalesce(color, '') AS color, name, CASE WHEN kind='가공비' THEN 'labor' ELSE 'material' END AS kind, qty, price, amount
         FROM fp_bom WHERE item_code=%s AND item_color=%s ORDER BY kind DESC, amount DESC NULLS LAST, code""", code, color)
     if not got and rows("SELECT 1 FROM fp_items WHERE code=%s AND color=%s AND has_cost=1", code, color):
-        raise NoData('올린 원가 자료의 BOM에는 사용·개발 품목과 주문품의 기준품만 들어 있어요')
+        raise NoData('BOM이 없는 품목이에요. 올린 원가 자료에는 사용·개발 품목, 주문품의 기준품, 최근 5년 안에 단종된 주문품의 BOM만 들어 있어요')
     return got
 
 
