@@ -75,7 +75,9 @@ def api_bom(q, need):
 
 def api_material(q, need):
     code = need(q, 'code')
-    return rows("SELECT code, color, name, vendor, price FROM fp_mats WHERE code IN (%s, %s) ORDER BY color", code, code + '-R000')
+    return rows("SELECT code, color, name, vendor, price FROM fp_mats WHERE code IN (%s, %s) ORDER BY color", code, code + '-R000') or \
+        rows("""SELECT code, color, max(name) AS name, '원가 BOM 가공비' AS vendor, price, 'labor' AS kind FROM fp_bom
+            WHERE code IN (%s, %s) AND kind='가공비' GROUP BY code, color, price ORDER BY color, count(*) DESC""", code, code + '-R000')   # 구매 단가가 없으면 가공비 코드
 
 
 def api_base(q, need):

@@ -945,13 +945,13 @@ async function addMaterial(){
   try{
     const got=await api('material',{code}),cs=[...new Set(got.map(g=>g.color))];
     const hit=color?got.filter(g=>g.color===color):cs.length===1?got:[];
-    if(!hit.length)return say('mMsg',got.length?`색상을 골라 주세요: ${cs.slice(0,25).join(', ')}${cs.length>25?` 외 ${cs.length-25}개`:''}`:'주거래처 확정 단가가 없는 자재예요. 코드를 확인해 주세요',true);
-    const h=hit[0],key=`material|${h.code}|${h.color}`;
+    if(!hit.length)return say('mMsg',got.length?`색상을 골라 주세요: ${cs.slice(0,25).join(', ')}${cs.length>25?` 외 ${cs.length-25}개`:''}`:'주거래처 확정 단가도, 원가 BOM의 가공비도 없는 코드예요. 코드를 확인해 주세요',true);
+    const h=hit[0],kind=h.kind||'material',key=`${kind}|${h.code}|${h.color}`;
     if(cmp.after.lines.some(l=>l.key===key))return say('mMsg','이미 들어 있는 자재예요. 표에서 수량을 바꿔 주세요',true);
-    cmp.after.lines.push({...h,kind:'material',qty:1,amount:h.price,key});
+    cmp.after.lines.push({...h,kind,qty:1,amount:h.price,key});
     cmp.after.edited=true;renderCmpResult();
     const many=new Set(hit.map(x=>x.price)).size>1;
-    say('mMsg',`${h.name||h.code} 추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
+    say('mMsg',`${h.name||h.code} ${kind==='labor'?'가공비로 ':''}추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
   }catch(e){say('mMsg',e.message,true);}
 }
 function renderCmp(){
