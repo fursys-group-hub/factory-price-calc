@@ -1074,9 +1074,9 @@ function renderCmpResult(){
   const brand=actBrand(),bt=totals(cmp.base.lines),at=totals(cmp.after.lines);
   const bc=calc({...bt,isOrder:true},brand),ac=calc({...at,isOrder:true},brand);
   const d=diffLines(cmp.base.lines,cmp.after.lines),shown=cmp.only?d.filter(x=>x.st!=='같음'):d;
-  // 수출: 주문품 원가로 공장판매가를 다시 계산해 +5% · 내수: 기준품 등록 공장판매가에 재료비·노무비 변동액을 더하고 +5%
-  const up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
-  const dom0=reg&&round100(reg*up),dom=reg&&round100((reg+at.material-bt.material+at.labor-bt.labor)*up);
+  // 시디즈: 수출·내수 모두 주문품 원가로 다시 계산해 +5% · 관계사 내수: (기준품 현재 공장판매가 + 자재비 변동액) × 1.05
+  const sidiz=actId==='sidiz',up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
+  const dom0=sidiz?bc.op:reg&&round100(reg*up),dom=sidiz?ac.op:reg&&round100((reg+at.material-bt.material)*up);
   const pick=cmp.req.kind==='내수'?dom:ac.op;
   cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
   const prow=(k,t,b,a)=>`<tr${cmp.req.kind===k?' style="font-weight:700;background:#f3faf6"':''}><td class="l">${t}</td><td class="r">${b?fmt(b):'-'}</td><td class="r">${a?fmt(a):'-'}</td><td class="r">${b&&a?signed(a-b):'-'}</td></tr>`;
@@ -1087,7 +1087,7 @@ function renderCmpResult(){
       ${row('재료비',bt.material,at.material)}${row('노무비',bt.labor,at.labor)}${row('공장판매가 (현재 원가로 계산)',bc.cp,ac.cp)}
       <tr><td class="l">등록 공장판매가</td><td class="r">${regTxt(cmp.base)}</td><td class="r">${regTxt(cmp.after)}</td><td class="r">${cmp.base.registered>0&&cmp.after.registered>0?signed(cmp.after.registered-cmp.base.registered):'-'}</td></tr>
       ${prow('수출',`수출 주문품 단가 · 현재 원가로 재계산 +${brand.order}%`,bc.op,ac.op)}
-      ${prow('내수',`내수 주문품 단가 · 기준품 등록가 + 재료비·노무비 변동 +${brand.order}%`,dom0,dom)}
+      ${prow('내수',sidiz?`내수 주문품 단가 · 현재 원가로 재계산 +${brand.order}% (시디즈는 수출과 같음)`:`내수 주문품 단가 · (기준품 공장판매가 + 자재비 변동) +${brand.order}%`,dom0,dom)}
     </tbody></table></div>
     <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span>
       <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div></div>
@@ -1141,7 +1141,7 @@ const MENU=[
        '기준품 칸에 단품코드 앞 몇 글자만 치면 아래에 코드 · 색상 목록이 나와요. 골라서 누르면(↑↓ · Enter도 돼요) 기준품 BOM이 그대로 복사돼요.',
        '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
-       '수출 = 바뀐 원가로 공장판매가를 다시 계산해 +5%, 내수 = 기준품 등록 공장판매가 + 재료비 · 노무비 변동액 +5%. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
+       '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동액) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
        '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
     {v:'hist',n:'1.2 주문품 이력',t:'주문품 이력',
      sub:'저장한 주문품 단가 점검 기록 — 의뢰번호 · 의뢰내용 · 단품코드로 찾아요',
