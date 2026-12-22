@@ -542,7 +542,7 @@ function calc(r,brand){
   const mt=mc+fm+feeAmts.reduce((s,f)=>s+f.amt,0);
   const cp=ceil100(r.material+r.labor+mt);
   const op=r.isOrder?ceil100(cp*(1+brand.order/100)):null;
-  return{mc,fm,feeAmts,mt,cp,op};
+  return{mc,b3,fm,feeAmts,mt,cp,op};
 }
 
 /* ── 테이블 ── */
@@ -851,7 +851,7 @@ async function lookup(){
   }catch(e){say('lkMsg',e.message,true);}
 }
 
-/* ── 등록가 점검 ── */
+/* ── 제조원가 내역 점검 ── */
 let audit=null,af={q:'',std:'',used:'',kind:'gap',dir:'',pct:5};
 const A_MAX=300;
 async function loadAudit(){
@@ -865,7 +865,8 @@ function auditRows(){
     const c=r.hasCost?calc({material:rnd(r.material||0),labor:rnd(r.labor||0),isOrder:isOrd(r)},brand):null;
     const price=c?(isOrd(r)?c.op:c.cp):null;
     const issue=!r.hasCost?'원가 없음':!(r.material>0)?'재료비 없음':r.noPrice?'단가 없는 자재':!(r.labor>0)?'노무비 없음':!(r.registered>0)?'등록가 없음':r.registered<=1000&&price>r.registered*5?'임시 등록가':'';   // 1원·1,000원처럼 자리만 채운 값
-    return{...r,price,issue,gap:ok&&!issue?(r.registered-price)/r.registered*100:null};   // 차이율 = (등록 − 계산) ÷ 등록. − 이면 등록가가 계산값보다 낮음
+    const mfg=c&&ok?c.b3:null,reg=r.registered>0&&issue!=='임시 등록가'?r.registered:null;   // 제조원가 = 재료비 + 노무비(가공비) + 경비(노무비 × 배부율)
+    return{...r,price,issue,mfg,exp:c&&ok?c.mc:null,rate:mfg!==null&&reg?mfg/reg*100:null,gap:ok&&!issue?(r.registered-price)/r.registered*100:null};   // 차이율 = (등록 − 계산) ÷ 등록. − 이면 등록가가 계산값보다 낮음
   });
 }
 function renderAudit(){
@@ -876,6 +877,7 @@ function renderAudit(){
   const key=r=>af.dir==='-'?-(r.gap||0):af.dir==='+'?(r.gap||0):Math.abs(r.gap||0);   // −만이면 −가 큰 것부터
   const list=inStd.filter(r=>af.kind==='gap'?r.gap!==null&&hit(r):r.issue).sort((a,b)=>key(b)-key(a));
   const cmpd=inStd.filter(r=>r.gap!==null),low=cmpd.filter(r=>r.gap<=-af.pct).length,high=cmpd.filter(r=>r.gap>=af.pct).length;
+  const rr=inStd.filter(r=>r.rate!==null),avg=rr.length?rr.reduce((t,r)=>t+r.rate,0)/rr.length:0,wavg=rr.length?rr.reduce((t,r)=>t+r.mfg,0)/rr.reduce((t,r)=>t+r.registered,0)*100:0,minus=rr.filter(r=>r.registered<r.mfg).length;
   const focus=document.activeElement&&document.activeElement.id,pos=focus==='auQ'?$('auQ').selectionStart:0;
   $('viewAudit').innerHTML=`
     <div class="bar">
@@ -886,12 +888,14 @@ function renderAudit(){
       ${af.kind==='gap'?`<select id="auDir">${[['','− · + 모두'],['-','−만 (등록가가 낮음)'],['+','+만 (등록가가 높음)']].map(([v,t])=>`<option value="${v}"${af.dir===v?' selected':''}>${t}</option>`).join('')}</select><label>차이 <input id="auPct" type="number" min="0" step="1" value="${af.pct}" style="width:64px">% 이상</label>`:''}
       <button class="btn" id="auCsv">CSV 저장</button>
     </div>
+    <p class="note" style="font-size:14px;color:inherit"><b>제조원가율 평균 ${avg.toFixed(1)}%</b> (품목 단순 평균 · 금액 합계 기준 ${wavg.toFixed(1)}%) · 제조원가가 입고가보다 높은 품목 <b style="color:#c0392b">${fmt(minus)}개</b> / ${fmt(rr.length)}개 — 지금 고른 조건의 전체 품목 기준</p>
     <p class="note">${esc(actBrand().name)} 요율로 계산 · 비교한 품목 ${fmt(cmpd.length)}개 중 등록가가 낮은 것 ${fmt(low)}개, 높은 것 ${fmt(high)}개 (${af.pct}% 이상) · 원가·등록가 빠짐 ${fmt(inStd.filter(r=>r.issue).length)}개 · ${loaded(all.find(r=>r.loadedAt))}<br>
     등록가는 정한 시점의 원가로 만든 값이라, 차이가 있다고 모두 오류는 아니에요.</p>
-    <div class="tbl-wrap"><table><thead><tr><th>단품코드</th><th>색상</th><th>단품명칭</th><th>구분</th><th>사용구분</th><th>재료비</th><th>노무비</th><th>계산값</th><th>등록 공장판매가</th><th>등록 − 계산</th><th>${af.kind==='gap'?'차이율':'점검'}</th><th>마스터 변경일</th></tr></thead><tbody>
+    <div class="tbl-wrap"><table><thead><tr><th>단품코드</th><th>색상</th><th>단품명칭</th><th>구분</th><th>사용구분</th><th>재료비</th><th>노무비</th><th>경비</th><th>제조원가</th><th>입고가<br>(등록 공장판매가)</th><th>제조원가율</th><th>입고가 − 제조원가</th><th>계산 공판가</th><th>등록 − 계산</th><th>${af.kind==='gap'?'차이율':'점검'}</th><th>마스터 변경일</th></tr></thead><tbody>
     ${list.slice(0,A_MAX).map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.color)}</td><td class="l" title="${esc(r.name)}">${esc(r.name)}</td><td>${esc(r.std)}</td><td>${esc(r.used||'')}</td>
-      <td class="r">${r.hasCost?fmt(r.material||0):'-'}</td><td class="r">${r.hasCost?fmt(r.labor||0):'-'}</td><td class="r">${r.price===null?'-':fmt(r.price)}</td><td class="r">${fmt(r.registered||0)}</td>
-      <td class="r">${r.gap===null?'-':signed(r.registered-r.price)}</td><td>${r.gap===null?`<span class="st chg">${r.issue}</span>`:`${r.gap>0?'+':''}${r.gap.toFixed(1)}%`}</td><td>${esc((r.changedAt||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="12">조건에 맞는 품목이 없어요</td></tr>'}
+      <td class="r">${r.hasCost?fmt(r.material||0):'-'}</td><td class="r">${r.hasCost?fmt(r.labor||0):'-'}</td><td class="r">${r.exp===null?'-':fmt(r.exp)}</td><td class="r">${r.mfg===null?'-':fmt(r.mfg)}</td><td class="r">${fmt(r.registered||0)}</td>
+      <td class="r">${r.rate===null?'-':r.rate.toFixed(1)+'%'}</td><td class="r"${r.rate!==null&&r.registered<r.mfg?' style="color:#c0392b;font-weight:700"':''}>${r.rate===null?'-':signed(r.registered-r.mfg)}</td><td class="r">${r.price===null?'-':fmt(r.price)}</td>
+      <td class="r">${r.gap===null?'-':signed(r.registered-r.price)}</td><td>${r.gap===null?`<span class="st chg">${r.issue}</span>`:`${r.gap>0?'+':''}${r.gap.toFixed(1)}%`}</td><td>${esc((r.changedAt||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="16">조건에 맞는 품목이 없어요</td></tr>'}
     </tbody></table></div>
     ${list.length>A_MAX?`<p class="note" style="margin-top:8px">차이가 큰 순서로 ${A_MAX}개만 보여요 (전체 ${fmt(list.length)}개). CSV에는 모두 들어가요.</p>`:''}`;
   const on=(id,ev,fn)=>{const e=$(id);if(e)e.addEventListener(ev,fn);};
@@ -906,10 +910,10 @@ function renderAudit(){
 }
 function saveCsv(list){
   const cell=v=>`"${String(v===null||v===undefined?'':v).replace(/"/g,'""')}"`;
-  const lines=[['단품코드','색상','단품명칭','구분','사용구분','재료비','노무비',`계산값(${actBrand().name})`,'등록 공장판매가','차이율(%)','점검','마스터 변경일']]
-    .concat(list.map(r=>[r.code,r.color,r.name,r.std,r.used,r.material&&rnd(r.material),r.labor&&rnd(r.labor),r.price,r.registered,r.gap===null?'':r.gap.toFixed(1),r.issue,(r.changedAt||'').slice(0,10)]));
+  const lines=[['단품코드','색상','단품명칭','구분','사용구분','재료비','노무비','경비','제조원가','입고가(등록 공장판매가)','제조원가율(%)','입고가-제조원가',`계산 공판가(${actBrand().name})`,'차이율(%)','점검','마스터 변경일']]
+    .concat(list.map(r=>[r.code,r.color,r.name,r.std,r.used,r.material&&rnd(r.material),r.labor&&rnd(r.labor),r.exp===null?'':rnd(r.exp),r.mfg===null?'':rnd(r.mfg),r.registered,r.rate===null?'':r.rate.toFixed(1),r.rate===null?'':rnd(r.registered-r.mfg),r.price,r.gap===null?'':r.gap.toFixed(1),r.issue,(r.changedAt||'').slice(0,10)]));
   const url=URL.createObjectURL(new Blob(['\ufeff'+lines.map(l=>l.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
-  const a=document.createElement('a');a.href=url;a.download=`등록가점검_${actBrand().name}_${new Date().toLocaleDateString('sv')}.csv`;a.click();
+  const a=document.createElement('a');a.href=url;a.download=`제조원가점검_${actBrand().name}_${new Date().toLocaleDateString('sv')}.csv`;a.click();
   setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 
@@ -1157,12 +1161,13 @@ const MENU=[
        "ERP '제품 제조원가 요청 결과내역'에서 표를 드래그 → 복사 → 아래 붙여넣기 칸에 Ctrl+V. 단품코드로 [원가 불러오기]를 해도 돼요.",
        '품목마다 표준품 / 주문품 구분을 확인해요 (주문품은 5% 가산).',
        '[HTML 문서 다운로드]로 내려받아 EP 전자문서 상신에 붙여요. 문구는 3.2 문서 서식에서 바꿔요.']},
-    {v:'audit',n:'2.2 등록가 점검',t:'등록가 점검',
-     sub:'제품별 제조원가를 실시간으로 가져와 공장판매가를 계산하고, 등록가와 비교해 이윤 / 손해를 봐요',
-     tip:'제품별 제조원가로 공장판매가를 다시 계산해 등록 공장판매가와 비교해요. 등록 − 계산이 − 면 등록가가 원가보다 낮은 품목이에요.',
+    {v:'audit',n:'2.2 제조원가 내역 점검',t:'제조원가 내역 점검',
+     sub:'제품별 제조원가와 제조원가율(제조원가 ÷ 입고가)을 보고, 제조원가가 입고가보다 높은 품목을 찾아요',
+     tip:'제조원가 = 재료비 + 노무비(가공비) + 경비. 제조원가율 = 제조원가 ÷ 입고가(등록 공장판매가). 입고가 − 제조원가가 − 면 손해 품목이에요. 위에 전체 평균이 나와요.',
      help:['브랜드에 따라 품목이 나뉘어요: 시디즈 = 시디즈제품, 관계사 = 사무의자제품 · 일룸의자제품. 요율도 그 브랜드 요율로 계산해요.',
        '표준품 / 주문품, 사용 / 개발 구분으로 거르고, 차이 방향(−만 / +만)과 차이 %로 걸러요. −만을 고르면 − 가 큰 것부터 보여요.',
-       '등록 − 계산: − 면 등록가가 계산값보다 낮음(손해), + 면 높음(이윤). 차이율 = (등록 − 계산) ÷ 등록.',
+       '제조원가 = 재료비 + 노무비(가공비) + 경비(노무비 × 제조경비 배부율). 제조원가율 = 제조원가 ÷ 입고가. 입고가 − 제조원가가 − (빨간색)면 제조원가가 입고가보다 높아요. 맨 위에 지금 조건의 품목 평균이 나와요.',
+       '계산 공판가 = 제조원가 + 공장마진 + 수수료를 100원 올림. 등록 − 계산: − 면 등록가가 계산 공판가보다 낮음. 차이율 = (등록 − 계산) ÷ 등록.',
        "'원가 · 등록가 빠짐'을 고르면 원가가 없거나 단가 없는 자재 · 임시 등록가(1원 등)가 있는 품목을 봐요. [CSV 저장]으로 내려받아요."]}]},
   {g:'3. 설정',icon:'gear',items:[
     {v:'set:brand',n:'3.1 브랜드 요율',t:'브랜드 요율',
