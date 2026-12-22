@@ -325,10 +325,6 @@ const DEF_BRANDS=[
   {id:'sidiz',name:'시디즈',color:0,mfg:1.485,margin:5.3,order:5.0,fees:[]},
   {id:'assoc',name:'관계사',color:1,mfg:1.485,margin:5.3,order:5.0,fees:[
     {id:'f1',name:'기획/개발 수수료',rate:2.2},{id:'f2',name:'재고보관료',rate:1.0}
-  ]},
-  // 복합 주문품: 시디즈·관계사 구분 없이 어느 품목이든 기준품으로 (예: 퍼시스 품목을 시디즈에서 주문품으로 진행). 요율은 3.1에서 정한다
-  {id:'mix',name:'복합',color:2,mfg:1.485,margin:5.3,order:5.0,fees:[
-    {id:'f1',name:'기획/개발 수수료',rate:2.2},{id:'f2',name:'재고보관료',rate:1.0}
   ]}
 ];
 
@@ -353,8 +349,7 @@ let brands=[],tmpl={},actId='',sId='',sTopTab='brand',rows=[];
 /* ── 로드/저장 ── */
 function load(){
   // CHA4300 별도 가격은 관계사로 통합됨: 예전에 저장한 설정에 남아 있어도 뺀다
-  try{const s=(JSON.parse(localStorage.getItem(SK_B))||[]).filter(b=>b.id!=='cha4300');brands=s.length>0?s:JSON.parse(JSON.stringify(DEF_BRANDS));
-    if(!brands.some(b=>b.id==='mix'))brands.push(JSON.parse(JSON.stringify(DEF_BRANDS.find(b=>b.id==='mix'))));}
+  try{const s=(JSON.parse(localStorage.getItem(SK_B))||[]).filter(b=>b.id!=='cha4300'&&b.id!=='mix');brands=s.length>0?s:JSON.parse(JSON.stringify(DEF_BRANDS));}
   catch(e){brands=JSON.parse(JSON.stringify(DEF_BRANDS));}
   try{const t=JSON.parse(localStorage.getItem(SK_T));tmpl=t?{...DEF_TMPL,...t}:{...DEF_TMPL};}
   catch(e){tmpl={...DEF_TMPL};}
@@ -831,8 +826,9 @@ const signed=n=>`<span class="${n>0.5?'up':n<-0.5?'dn':''}">${n>0.5?'+':''}${fmt
 const isOrd=r=>(r.std||'').includes('주문품');
 // 사별단품마스터 제품구분으로 브랜드를 나눈다: 시디즈=시디즈제품, 관계사=사무의자·일룸의자제품. 그 밖의 브랜드는 나누지 않음
 const GRP={sidiz:['시디즈제품'],assoc:['사무의자제품','일룸의자제품']};
-const brandOk=r=>!GRP[actId]||GRP[actId].includes(r.grp);
-const wrongBrand=(code,r)=>{const b=brands.find(b=>(GRP[b.id]||[]).includes(r.grp))||brands.find(b=>b.id==='mix');return `${code}는 ${r.grp||'제품구분 없음'}이라 ${b?`[${b.name}] 브랜드를 골라 주세요`:'이 앱에서 다루지 않아요'}`;};
+// 복합 주문품(주문품 단가 산정에서 체크): 구분 없이 어느 품목이든 기준품으로, 요율은 고른 브랜드
+const brandOk=r=>(view==='cmp'&&cmp.req.mix)||!GRP[actId]||GRP[actId].includes(r.grp);
+const wrongBrand=(code,r)=>{const b=brands.find(b=>(GRP[b.id]||[]).includes(r.grp));return `${code}는 ${r.grp||'제품구분 없음'}이라 ${b?`[${b.name}] 브랜드를 골라 주세요`:''}${view==='cmp'?`${b?', 또는 ':''}[복합 주문품]에 체크해 주세요`:b?'':'이 화면에서 다루지 않아요'}`;};
 const loaded=r=>r&&r.loadedAt?`원가 기준 ${r.loadedAt.replace('T',' ')}`:'';
 const onEnter=(ids,fn)=>ids.forEach(i=>$(i).addEventListener('keydown',e=>{if(e.key==='Enter')fn();}));
 
@@ -1013,11 +1009,13 @@ function renderCmp(){
   const side=(k,label,extra)=>`<div class="bar"><b>${label}</b><span class="ac"><input id="${k}Code" placeholder="단품코드 (앞 몇 글자)" autocomplete="off" value="${esc(cmp[k]?cmp[k].code:($(k+'Code')||{}).value||'')}"><div class="ac-list" id="${k}Ac"></div></span><input id="${k}Color" placeholder="색상" value="${esc(cmp[k]?cmp[k].color:($(k+'Color')||{}).value||'')}"><button class="btn btn-p" id="${k}Btn">불러오기</button>${extra||''}<span class="note" id="${k}Msg">${esc(cmp[k]?cmp[k].name||'':'')}</span></div>`;
   const r=cmp.req;
   $('viewCmp').innerHTML=`<div class="panel"><div class="bar"><b>의뢰</b><input id="reqNo" placeholder="의뢰번호" value="${esc(r.no)}"><input id="reqText" placeholder="의뢰내용 (예: 팔걸이 제거, 헤드 추가)" value="${esc(r.text)}" style="flex:1;min-width:280px">
-      <select id="reqKind" aria-label="주문품 구분">${['수출','내수'].map(k=>`<option${r.kind===k?' selected':''}>${k}</option>`).join('')}</select></div>
+      <select id="reqKind" aria-label="주문품 구분">${['수출','내수'].map(k=>`<option${r.kind===k?' selected':''}>${k}</option>`).join('')}</select>
+      <label title="시디즈 · 관계사 구분 없이 어느 품목이든 기준품으로 골라요. 요율은 위에서 고른 브랜드로 계산해요"><input type="checkbox" id="reqMix"${r.mix?' checked':''}> 복합 주문품</label></div>
     ${side('base','기준품')}</div><div id="cmpOut"></div>`;
   $('reqNo').addEventListener('input',e=>{r.no=e.target.value.trim();});
   $('reqText').addEventListener('input',e=>{r.text=e.target.value;});
   $('reqKind').addEventListener('change',e=>{r.kind=e.target.value;renderCmpResult();});
+  $('reqMix').addEventListener('change',e=>{r.mix=e.target.checked;say('baseMsg',r.mix?`복합 주문품: 구분 없이 기준품을 골라요 · 요율은 ${actBrand().name}`:'');});
   $('baseBtn').addEventListener('click',loadBase);onEnter(['baseColor'],loadBase);
   acItems('baseCode','baseAc',(r)=>{$('baseCode').value=r.code;$('baseColor').value=r.color;loadBase();},loadBase);
   renderCmpResult();
@@ -1036,7 +1034,7 @@ async function saveQuote(){
   say('saveMsg','저장 중…');
   try{
     await jsonCall('/api/quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      reqNo:cmp.req.no,reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name,
+      reqNo:cmp.req.no,reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name+(cmp.req.mix?' · 복합':''),
       afterCode:cmp.after.code,afterColor:cmp.after.color,baseCode:cmp.base.code,baseColor:cmp.base.color,
       price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,
       data:{brand:actId,req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after}})});
@@ -1139,7 +1137,7 @@ const MENU=[
     {v:'cmp',n:'1.1 주문품 단가 산정',t:'주문품 단가 산정',
      sub:'기준품 BOM을 고치면서 바로 수출·내수 주문품 단가를 내고, 의뢰별로 기록해요',
      tip:'기준품을 불러와 BOM을 빼고 더하면 수출·내수 주문품 단가가 바로 나와요. 의뢰번호를 넣고 [점검 기록 저장]을 누르면 이력으로 남아요.',
-     help:['위에서 브랜드를 골라요. 시디즈 = 시디즈제품, 관계사 = 사무의자 · 일룸의자제품, 복합 = 구분 없이 어느 품목이든 (예: 퍼시스 품목을 시디즈에서 주문품으로 진행). 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요.',
+     help:['위에서 요율 브랜드(시디즈 / 관계사)를 고르고 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요. 기준품은 시디즈 = 시디즈제품, 관계사 = 사무의자 · 일룸의자제품에서 골라요. 다른 구분의 품목을 기준품으로 쓸 때(예: 퍼시스 품목을 시디즈에서 주문품으로 진행)는 [복합 주문품]에 체크해요 — 기준품은 구분 없이, 요율은 고른 브랜드로 계산해요.',
        '기준품 칸에 단품코드 앞 몇 글자만 치면 아래에 코드 · 색상 목록이 나와요. 골라서 누르면(↑↓ · Enter도 돼요) 기준품 BOM이 그대로 복사돼요.',
        '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
@@ -1162,7 +1160,7 @@ const MENU=[
     {v:'audit',n:'2.2 등록가 점검',t:'등록가 점검',
      sub:'제품별 제조원가를 실시간으로 가져와 공장판매가를 계산하고, 등록가와 비교해 이윤 / 손해를 봐요',
      tip:'제품별 제조원가로 공장판매가를 다시 계산해 등록 공장판매가와 비교해요. 등록 − 계산이 − 면 등록가가 원가보다 낮은 품목이에요.',
-     help:['브랜드에 따라 품목이 나뉘어요: 시디즈 = 시디즈제품, 관계사 = 사무의자제품 · 일룸의자제품 (복합은 둘 다). 요율도 그 브랜드 요율로 계산해요.',
+     help:['브랜드에 따라 품목이 나뉘어요: 시디즈 = 시디즈제품, 관계사 = 사무의자제품 · 일룸의자제품. 요율도 그 브랜드 요율로 계산해요.',
        '표준품 / 주문품, 사용 / 개발 구분으로 거르고, 차이 방향(−만 / +만)과 차이 %로 걸러요. −만을 고르면 − 가 큰 것부터 보여요.',
        '등록 − 계산: − 면 등록가가 계산값보다 낮음(손해), + 면 높음(이윤). 차이율 = (등록 − 계산) ÷ 등록.',
        "'원가 · 등록가 빠짐'을 고르면 원가가 없거나 단가 없는 자재 · 임시 등록가(1원 등)가 있는 품목을 봐요. [CSV 저장]으로 내려받아요."]}]},
