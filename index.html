@@ -957,7 +957,7 @@ async function loadBase(){
     if(heads.length>1)return say('baseMsg',`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
     const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
     if(!lines.length)return say('baseMsg',h.used==='단종'?`${h.code}-${h.color}는 BOM을 넣지 않은 단종 품목이에요. 단종 주문품은 최근 5년 안에 단종된 것만 BOM이 있어요`:'원가 BOM이 없는 품목이에요',true);
-    cmp.base={...h,lines};
+    cmp.base={...h,lines};cmp.repl=null;
     cmp.after={...cmp.base,registered:null,draft:true,lines:lines.map(l=>({...l}))};
     cmp.only=false;   // 처음엔 다 같으니 전체 줄을 보여 줘야 뺄 자재를 고를 수 있다
     renderCmp();say('baseMsg',`${h.name||''} · ${loaded(h)} · 아래 표에서 뺄 자재는 [빼기], 더할 자재는 [자재 추가]로 넣어 주세요`);
@@ -975,11 +975,24 @@ async function addMaterial(){
     const h=hit[0],kind=h.kind||'material',key=`${kind}|${h.code}|${h.color}`;
     if(kind==='labor'){const r=await applyWip(h.code,h.color,1);if(r)return say('mMsg',r);}
     if(cmp.after.lines.some(l=>l.key===key))return say('mMsg','이미 들어 있는 자재예요. 표에서 수량을 바꿔 주세요',true);
-    cmp.after.lines.push({...h,kind,qty:1,amount:h.price,key});
+    const q=cmp.repl&&kind!=='labor'?cmp.repl.qty:1;cmp.repl=null;
+    cmp.after.lines.push({...h,kind,qty:q,amount:h.price*q,key});
     cmp.after.edited=true;renderCmpResult();
     const many=new Set(hit.map(x=>x.price)).size>1;
     say('mMsg',`${h.name||h.code} ${kind==='labor'?'가공비로 ':''}추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
   }catch(e){say('mMsg',e.message,true);}
+}
+// ERP에 없는 신규 자재: 명칭 · 견적 단가 · 수량으로 넣는다 (코드는 '신규')
+function addNew(){
+  if(!cmp.after)return say('mMsg','기준품을 먼저 불러와 주세요',true);
+  const name=$('nName').value.trim(),price=pn($('nPrice').value),qty=pn($('nQty').value)||1;
+  if(!name)return say('mMsg','신규 자재 명칭을 넣어 주세요',true);
+  if(!(price>0))return say('mMsg','견적 단가를 넣어 주세요',true);
+  const key=`material|신규|${name}`;
+  if(cmp.after.lines.some(l=>l.key===key))return say('mMsg','같은 이름의 신규 자재가 이미 있어요. 표에서 수량 · 단가를 바꿔 주세요',true);
+  cmp.after.lines.push({code:'신규',color:'',name,kind:'material',qty,price,amount:price*qty,key,isNew:true});
+  cmp.repl=null;cmp.after.edited=true;renderCmpResult();
+  say('mMsg',`신규 자재 ${name} 추가 · 단가 ${fmt(price)}원 × ${qty}`);
 }
 // 재공 BOM(풀린 자재·가공비)을 k개만큼 더하거나(+) 뺀다(−). 재공 BOM이 없으면 null
 async function applyWip(code,color,k){
@@ -1071,7 +1084,7 @@ async function openQuote(id){
   try{
     const h=(await jsonCall('/api/quote?id='+id)).rows[0],d=h.data||{};
     if(d.brand&&brands.some(b=>b.id===d.brand)){actId=d.brand;renderBTabs();}
-    cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true};
+    cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true,repl:null};
     setView('cmp');renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (원가는 그때 기준)`);window.scrollTo(0,0);
   }catch(e){say('histMsg',e.message,true);}
 }
@@ -1086,7 +1099,7 @@ function renderCmpResult(){
   const sidiz=actId==='sidiz',up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
   const dom0=sidiz?bc.op:reg&&ceil100(reg*up),dom=sidiz?ac.op:reg&&ceil100((reg+at.material-bt.material)*up);
   const pick=cmp.req.kind==='내수'?dom:ac.op;
-  cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
+  cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${(x.a||x.b).isNew?'신규 '+(x.a||x.b).name:(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
   const prow=(k,t,b,a)=>`<tr${cmp.req.kind===k?' style="font-weight:700;background:#f3faf6"':''}><td class="l">${t}</td><td class="r">${b?fmt(b):'-'}</td><td class="r">${a?fmt(a):'-'}</td><td class="r">${b&&a?signed(a-b):'-'}</td></tr>`;
   const row=(t,b,a)=>`<tr><td class="l">${t}</td><td class="r">${fmt(b)}</td><td class="r">${fmt(a)}</td><td class="r">${signed(a-b)}</td></tr>`;
   const regTxt=x=>x.registered>0?fmt(x.registered):'-';
@@ -1099,7 +1112,8 @@ function renderCmpResult(){
     </tbody></table></div>
     <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span>
       <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div></div>
-    <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button><span class="note" id="mMsg"></span></div>
+    <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button></div>
+    <div class="bar"><b title="ERP에 코드가 없는 자재를 견적 단가로 넣어요">신규 자재</b><input id="nName" placeholder="자재 명칭" style="width:180px"><input id="nPrice" placeholder="견적 단가" style="width:90px"><input id="nQty" placeholder="수량" value="${cmp.repl?+cmp.repl.qty.toFixed(4):1}" style="width:60px"><button class="btn" id="nBtn">신규 추가</button><span class="note" id="mMsg"></span></div>
     <div class="bar"><label><input type="checkbox" id="onlyChg"${cmp.only?' checked':''}> 달라진 것만 (${d.filter(x=>x.st!=='같음').length} / ${d.length})</label><button class="btn" id="toCalc">산출표에 넣기</button></div>
     <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>변경</th><th>구분</th><th>자재코드</th><th>색상</th><th>자재명</th><th>기준 금액</th><th>수량</th><th>단가</th><th>수정 후 금액</th><th>차이</th><th></th></tr></thead><tbody>
     ${shown.map(x=>{const l=x.a||x.b;return`<tr class="${x.a?'':'gone'}"><td><span class="st ${ST[x.st]}">${x.st}</span></td><td>${l.kind==='labor'?'가공비':'자재비'}</td><td>${esc(l.code)}</td>
@@ -1107,7 +1121,7 @@ function renderCmpResult(){
       <td class="r">${x.a?(l.kind==='labor'?+l.qty.toFixed(3):`<input class="cell-i" data-k="${esc(l.key)}" data-f="qty" value="${+l.qty.toFixed(4)}" aria-label="수량">`):'-'}</td>
       <td class="r">${x.a?`<input class="cell-i" data-k="${esc(l.key)}" data-f="price" value="${+l.price.toFixed(2)}" aria-label="단가">`:'-'}</td>
       <td class="r">${x.a?fmt(x.a.amount):'-'}</td><td class="r">${signed(x.delta)}</td>
-      <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>${l.kind==='labor'?` <button class="x" data-wip="${esc(l.key)}" title="이 재공의 BOM(자재·가공비)을 소요량만큼 함께 빼요">재공째 빼기</button>`:''}`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
+      <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>${l.kind!=='labor'?` <button class="x" data-rep="${esc(l.key)}" title="이 자재를 빼고, 같은 수량으로 넣을 자재(코드 또는 신규 자재)를 받아요">교체</button>`:''}${l.kind==='labor'?` <button class="x" data-wip="${esc(l.key)}" title="이 재공의 BOM(자재·가공비)을 소요량만큼 함께 빼요">재공째 빼기</button>`:''}`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
     </tbody></table></div>`;
   const showQuote=()=>{
     const v=pn(cmp.quote.replace(/[^\d.,]/g,''));
@@ -1121,11 +1135,15 @@ function renderCmpResult(){
   $('onlyChg').addEventListener('change',e=>{cmp.only=e.target.checked;renderCmpResult();});
   $('saveQ').addEventListener('click',saveQuote);
   $('mBtn').addEventListener('click',addMaterial);onEnter(['mCode','mColor'],addMaterial);
+  $('nBtn').addEventListener('click',addNew);onEnter(['nName','nPrice','nQty'],addNew);
+  if(cmp.repl)say('mMsg',`${cmp.repl.label} 대신 넣을 자재를 코드로 [추가]하거나 신규 자재로 넣어 주세요 (수량 ${+cmp.repl.qty.toFixed(4)})`);
   $('toCalc').addEventListener('click',()=>{addRow({code:cmp.after.code,color:cmp.after.color,name:cmp.after.name||'',...at,isOrder:true});setView('calc');});
   out.querySelectorAll('.cell-i').forEach(i=>i.addEventListener('change',()=>{
     const l=cmp.after.lines.find(x=>x.key===i.dataset.k);l[i.dataset.f]=Math.max(0,pn(i.value));
     l.amount=l.kind==='labor'?(l.qty||1)*l.price:l.qty*l.price;cmp.after.edited=true;renderCmpResult();
   }));
+  out.querySelectorAll('[data-rep]').forEach(b=>b.addEventListener('click',()=>{const l=cmp.after.lines.find(x=>x.key===b.dataset.rep);
+    cmp.after.lines=cmp.after.lines.filter(x=>x!==l);cmp.repl={qty:l.qty,label:l.name||l.code};cmp.after.edited=true;renderCmpResult();$('mCode').focus();}));
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines=cmp.after.lines.filter(l=>l.key!==b.dataset.rm);cmp.after.edited=true;renderCmpResult();}));
   out.querySelectorAll('[data-wip]').forEach(b=>b.addEventListener('click',async()=>{
     const l=cmp.after.lines.find(x=>x.key===b.dataset.wip);
@@ -1150,6 +1168,7 @@ const MENU=[
        '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
        '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동액) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
+       'ERP에 없는 신규 자재는 [신규 자재]에 명칭 · 견적 단가 · 수량을 넣어요. 자재를 바꿀 때는 그 줄의 [교체]를 누르고 새 자재(코드 또는 신규 자재)를 넣으면 같은 수량으로 들어가요 — 여러 개도 차례로 교체하면 돼요.',
        '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
     {v:'hist',n:'1.2 주문품 이력',t:'주문품 이력',
      sub:'저장한 주문품 단가 점검 기록 — 의뢰번호 · 의뢰내용 · 단품코드로 찾아요',
