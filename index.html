@@ -306,7 +306,7 @@ tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gon
 
 <script>
 /* ── 유틸 ── */
-const ceil100=n=>Math.ceil(+(n/100).toFixed(6))*100,round100=n=>Math.round(+(n/100).toFixed(6))*100,rnd=n=>Math.round(n),fmt=n=>Math.round(n).toLocaleString('ko-KR');
+const ceil100=n=>Math.ceil(+(n/100).toFixed(6))*100,rnd=n=>Math.round(n),fmt=n=>Math.round(n).toLocaleString('ko-KR');
 const pn=s=>{const n=parseFloat((s||'').replace(/,/g,'').replace(/\s/g,''));return isNaN(n)?0:n;};
 const uid=()=>'id'+Date.now()+Math.random().toString(36).slice(2,5);
 const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -510,7 +510,7 @@ function buildItems(brand){
   brand.fees.forEach(f=>items.push(`${f.name} : (재료비 + 노무비 + 제조경비${feeBase(f)==='price'?' + 공장마진, 100원 단위 올림':''}) × ${f.rate}%`));
   let m='제조경비 + 공장마진';if(brand.fees.length>0)m+=' + '+brand.fees.map(f=>f.name).join(' + ');
   items.push(`일반관리비 합계 : ${m}`);items.push(`개발비 : 제품별 직접 입력`);
-  if(rows.some(r=>r.isOrder))items.push(`주문품 : 공장판매가(표준품) × ${+(1+brand.order/100).toFixed(4)} (100원 단위 반올림)`);
+  if(rows.some(r=>r.isOrder))items.push(`주문품 : 공장판매가(표준품) × ${+(1+brand.order/100).toFixed(4)} (100원 단위 올림)`);
   return items;
 }
 function renderDocH(){
@@ -541,7 +541,7 @@ function calc(r,brand){
   const feeAmts=brand.fees.map(f=>({...f,amt:(feeBase(f)==='price'?b4:b3)*f.rate/100}));
   const mt=mc+fm+feeAmts.reduce((s,f)=>s+f.amt,0);
   const cp=ceil100(r.material+r.labor+mt);
-  const op=r.isOrder?round100(cp*(1+brand.order/100)):null;
+  const op=r.isOrder?ceil100(cp*(1+brand.order/100)):null;
   return{mc,fm,feeAmts,mt,cp,op};
 }
 
@@ -1076,7 +1076,7 @@ function renderCmpResult(){
   const d=diffLines(cmp.base.lines,cmp.after.lines),shown=cmp.only?d.filter(x=>x.st!=='같음'):d;
   // 시디즈: 수출·내수 모두 주문품 원가로 다시 계산해 +5% · 관계사 내수: (기준품 현재 공장판매가 + 자재비 변동액) × 1.05
   const sidiz=actId==='sidiz',up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
-  const dom0=sidiz?bc.op:reg&&round100(reg*up),dom=sidiz?ac.op:reg&&round100((reg+at.material-bt.material)*up);
+  const dom0=sidiz?bc.op:reg&&ceil100(reg*up),dom=sidiz?ac.op:reg&&ceil100((reg+at.material-bt.material)*up);
   const pick=cmp.req.kind==='내수'?dom:ac.op;
   cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
   const prow=(k,t,b,a)=>`<tr${cmp.req.kind===k?' style="font-weight:700;background:#f3faf6"':''}><td class="l">${t}</td><td class="r">${b?fmt(b):'-'}</td><td class="r">${a?fmt(a):'-'}</td><td class="r">${b&&a?signed(a-b):'-'}</td></tr>`;
