@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>공장판매가 산출 표준서식</title>
+<title>공장판매가 · 주문품 단가</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Pretendard','Apple SD Gothic Neo','맑은 고딕',sans-serif;font-size:14px;background:#f7f7f5;color:#1a1a1a;min-height:100vh}
@@ -16,9 +16,37 @@ body{font-family:'Pretendard','Apple SD Gothic Neo','맑은 고딕',sans-serif;f
 .gear-btn{width:34px;height:34px;border:1px solid #ddd;border-radius:8px;background:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#999;flex-shrink:0;transition:all .12s}
 .gear-btn:hover,.gear-btn.open{background:#f0f0f0;color:#333;border-color:#ccc}
 
+/* ── 화면 틀: 왼쪽 메뉴 + 본문 ── */
+.shell{display:flex;min-height:calc(100vh - 61px)}
+.side{width:240px;flex-shrink:0;background:#fff;border-right:1px solid #e5e5e0;padding:14px 12px;position:sticky;top:61px;height:calc(100vh - 61px);overflow:auto}
+.side-g{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#1a1a1a;padding:14px 8px 6px}
+.side-g:first-child{padding-top:4px}
+.side-g svg{color:#888;flex-shrink:0}
+.side-i{display:flex;align-items:center;gap:6px;margin:2px 0 2px 14px;border-left:1px solid #eee;padding-left:8px}
+.side-i a{flex:1;font-size:13px;color:#555;padding:7px 8px;border-radius:7px;cursor:pointer;text-decoration:none}
+.side-i a:hover{background:#f5f5f3;color:#1a1a1a}
+.side-i.on a{background:#E1F5EE;color:#085041;font-weight:600}
+.qm{position:relative;width:18px;height:18px;border-radius:50%;border:1px solid #ccc;color:#999;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;cursor:help;flex-shrink:0;background:#fff;user-select:none}
+.qm:hover,.qm:focus{border-color:#1D9E75;color:#1D9E75;outline:none}
+.qm .tip{display:none;position:fixed;z-index:300;width:300px;background:#1a1a1a;color:#eee;font-size:12px;font-weight:400;line-height:1.65;padding:10px 12px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.2);white-space:normal;text-align:left;cursor:default}
+.qm:hover .tip,.qm:focus .tip{display:block}
+.main{flex:1;min-width:0}
+.page-h{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.page-h h1{font-size:20px;font-weight:700}
+.page-h .qm{cursor:pointer}
+.page-sub{font-size:12px;color:#888;margin-bottom:14px}
+.help-box{display:none;background:#fff;border:1px solid #e5e5e0;border-left:3px solid #1D9E75;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;line-height:1.8;color:#444}
+.help-box.open{display:block}
+.help-box ol{padding-left:18px}
+.gsearch{position:relative;width:420px;max-width:45vw}
+.gsearch input{width:100%;font:inherit;font-size:13px;padding:8px 12px 8px 32px;border:1px solid #ddd;border-radius:10px;background:#fafaf8;outline:none}
+.gsearch input:focus{border-color:#1D9E75;background:#fff}
+.gsearch svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#aaa}
+@media(max-width:900px){.shell{display:block}.side{width:auto;height:auto;position:static;border-right:none;border-bottom:1px solid #e5e5e0}.gsearch{width:220px}}
+
 /* ── 설정 패널 ── */
-.settings-panel{background:#fff;border-bottom:1px solid #e5e5e0;padding:20px 24px;display:none}
-.settings-panel.open{display:block}
+.settings-panel{background:#fff;border:1px solid #e5e5e0;border-radius:12px;padding:20px 24px}
+.settings-panel .s-top-tabs{display:none}
 
 /* 최상위 탭: 브랜드설정 / 문서서식 */
 .s-top-tabs{display:flex;gap:0;margin-bottom:20px;border-bottom:2px solid #f0f0f0}
@@ -193,33 +221,22 @@ tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gon
 <div class="app-header">
   <div class="app-title">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-    공장판매가 산출 표준서식
-    <span class="app-ver">v3.0</span>
+    공장판매가 · 주문품 단가
+    <span class="app-ver">v4.0</span>
   </div>
-  <button class="gear-btn" id="gearBtn">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-  </button>
-</div>
-
-<div class="settings-panel" id="settingsPanel">
-  <div class="s-top-tabs">
-    <button class="s-top-tab st-act" data-tp="brand">브랜드 설정</button>
-    <button class="s-top-tab" data-tp="tmpl">문서 서식</button>
-  </div>
-  <div id="sContent"></div>
-  <div class="s-footer">
-    <button class="save-btn" id="saveBtn">설정 저장</button>
-    <button class="reset-btn2" id="resetDefBtn">기본값으로 초기화</button>
-    <span class="save-toast" id="saveToast">✓ 저장되었습니다</span>
+  <div class="gsearch">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input id="gq" placeholder="의뢰번호 · 의뢰내용 · 단품코드로 주문품 이력 찾기" autocomplete="off">
   </div>
 </div>
 
+<div class="shell">
+<nav class="side" id="side"></nav>
+<div class="main">
 <div class="container">
-  <div class="view-tabs" id="viewTabs">
-    <button class="v-act" data-v="calc">공장판매가 산출</button>
-    <button data-v="audit">등록가 점검</button>
-    <button data-v="cmp">주문품 비교</button>
-  </div>
+  <div class="page-h"><h1 id="pageTtl"></h1><span class="qm" id="pageQm" title="사용 방법 펼치기">?</span></div>
+  <div class="page-sub" id="pageSub"></div>
+  <div class="help-box" id="pageHelp"></div>
   <div class="bar" id="dataBar"></div><input type="file" id="dataFile" multiple accept=".csv" hidden>
   <div class="topbar">
     <div class="doc-field" id="docField"><label>문서번호</label><input id="docNum" value="R202604-00020"></div>
@@ -244,6 +261,23 @@ tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gon
   </div>
   <div id="viewAudit" style="display:none"></div>
   <div id="viewCmp" style="display:none"></div>
+  <div id="viewHist" style="display:none"></div>
+  <div id="viewSet" style="display:none">
+<div class="settings-panel" id="settingsPanel">
+  <div class="s-top-tabs">
+    <button class="s-top-tab st-act" data-tp="brand">브랜드 설정</button>
+    <button class="s-top-tab" data-tp="tmpl">문서 서식</button>
+  </div>
+  <div id="sContent"></div>
+  <div class="s-footer">
+    <button class="save-btn" id="saveBtn">설정 저장</button>
+    <button class="reset-btn2" id="resetDefBtn">기본값으로 초기화</button>
+    <span class="save-toast" id="saveToast">✓ 저장되었습니다</span>
+  </div>
+</div>
+  </div>
+</div>
+</div>
 </div>
 
 
@@ -653,11 +687,6 @@ pz.addEventListener('drop',e=>{
 });
 
 /* ── 설정 이벤트 ── */
-document.getElementById('gearBtn').addEventListener('click',()=>{
-  const sp=document.getElementById('settingsPanel'),gb=document.getElementById('gearBtn');
-  const open=sp.classList.toggle('open');gb.classList.toggle('open',open);
-  if(open)renderSPanel();
-});
 document.querySelectorAll('.s-top-tab').forEach(t=>{
   t.addEventListener('click',()=>{sTopTab=t.dataset.tp;renderSPanel();});
 });
@@ -956,13 +985,10 @@ function renderCmp(){
   const r=cmp.req;
   $('viewCmp').innerHTML=`<div class="panel"><div class="bar"><b>의뢰</b><input id="reqNo" placeholder="의뢰번호" value="${esc(r.no)}"><input id="reqText" placeholder="의뢰내용 (예: 팔걸이 제거, 헤드 추가)" value="${esc(r.text)}" style="flex:1;min-width:280px">
       <select id="reqKind" aria-label="주문품 구분">${['수출','내수'].map(k=>`<option${r.kind===k?' selected':''}>${k}</option>`).join('')}</select></div>
-    ${side('base','기준품')}</div><div id="cmpOut"></div>
-    <div class="panel" style="margin-top:16px"><div class="bar"><b>점검 기록</b><input id="histQ" placeholder="의뢰번호·의뢰내용·단품코드 찾기" value="${esc(hist.q)}" style="min-width:280px"><span class="note" id="histMsg"></span></div><div id="histOut"></div></div>`;
+    ${side('base','기준품')}</div><div id="cmpOut"></div>`;
   $('reqNo').addEventListener('input',e=>{r.no=e.target.value.trim();});
   $('reqText').addEventListener('input',e=>{r.text=e.target.value;});
   $('reqKind').addEventListener('change',e=>{r.kind=e.target.value;renderCmpResult();});
-  let t;$('histQ').addEventListener('input',e=>{hist.q=e.target.value.trim();clearTimeout(t);t=setTimeout(loadHist,300);});
-  loadHist();
   $('baseBtn').addEventListener('click',loadBase);onEnter(['baseCode','baseColor'],loadBase);
   renderCmpResult();
 }
@@ -987,6 +1013,11 @@ async function saveQuote(){
     say('saveMsg',`저장했어요 · ${cmp.req.no}`);hist.q='';if($('histQ'))$('histQ').value='';loadHist();
   }catch(e){say('saveMsg',e.message,true);}
 }
+function renderHist(){
+  $('viewHist').innerHTML=`<div class="panel"><div class="bar"><b>찾기</b><input id="histQ" placeholder="의뢰번호·의뢰내용·단품코드" value="${esc(hist.q)}" style="min-width:280px"><span class="note" id="histMsg"></span></div><div id="histOut"></div></div>`;
+  let t;$('histQ').addEventListener('input',e=>{hist.q=e.target.value.trim();$('gq').value=hist.q;clearTimeout(t);t=setTimeout(loadHist,300);});
+  loadHist();
+}
 async function loadHist(){
   if(!$('histOut'))return;
   try{
@@ -1005,7 +1036,7 @@ async function openQuote(id){
     const h=(await jsonCall('/api/quote?id='+id)).rows[0],d=h.data||{};
     if(d.brand&&brands.some(b=>b.id===d.brand)){actId=d.brand;renderBTabs();}
     cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true};
-    renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (원가는 그때 기준)`);window.scrollTo(0,0);
+    setView('cmp');renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (원가는 그때 기준)`);window.scrollTo(0,0);
   }catch(e){say('histMsg',e.message,true);}
 }
 const ST={'추가':'add','삭제':'del','색상 변경':'chg','수량·단가':'chg','같음':''};
@@ -1067,15 +1098,82 @@ function renderCmpResult(){
   out.querySelectorAll('[data-undo]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines.push({...cmp.base.lines.find(l=>l.key===b.dataset.undo)});renderCmpResult();}));
 }
 
+/* ── 메뉴 (자주 쓰는 순서) · 메뉴 옆 ? 사용 방법 ── */
+const ICON={
+  box:'<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+  doc:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'
+};
+const MENU=[
+  {g:'1. 주문품',icon:'box',items:[
+    {v:'cmp',n:'1.1 주문품 단가 산정',t:'주문품 단가 산정',
+     sub:'기준품 BOM을 고치면서 바로 수출·내수 주문품 단가를 내고, 의뢰별로 기록해요',
+     tip:'기준품을 불러와 BOM을 빼고 더하면 수출·내수 주문품 단가가 바로 나와요. 의뢰번호를 넣고 [점검 기록 저장]을 누르면 이력으로 남아요.',
+     help:['위에서 브랜드(시디즈 / 관계사)를 고르고, 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요.',
+       '기준품 단품코드 · 색상을 넣고 [불러오기] → 기준품 BOM이 그대로 복사돼요.',
+       '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
+       '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
+       '수출 = 바뀐 원가로 공장판매가를 다시 계산해 +5%, 내수 = 기준품 등록 공장판매가 + 재료비 · 노무비 변동액 +5%. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
+       '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
+    {v:'hist',n:'1.2 주문품 이력',t:'주문품 이력',
+     sub:'저장한 주문품 단가 점검 기록 — 의뢰번호 · 의뢰내용 · 단품코드로 찾아요',
+     tip:'저장한 주문품 점검 기록을 의뢰번호 · 의뢰내용 · 단품코드로 찾고, [열기]로 그때 BOM과 단가를 다시 봐요. 맨 위 검색칸에서도 바로 찾을 수 있어요.',
+     help:['맨 위 검색칸이나 아래 찾기 칸에 의뢰번호 · 의뢰내용 · 단품코드를 넣어요 (일부만 넣어도 돼요).',
+       '[열기]를 누르면 그때 저장한 BOM · 원가 · 견적으로 1.1 주문품 단가 산정 화면이 열려요.',
+       '같은 의뢰를 다시 저장하면 덮어쓰지 않고 새 줄로 쌓여요. 저장한 사람은 허브 로그인 사용자예요.']}]},
+  {g:'2. 공장판매가',icon:'doc',items:[
+    {v:'calc',n:'2.1 공판가 산출 (EP 상신)',t:'공장판매가 산출',
+     sub:'제품 제조원가 요청 결과내역으로 EP 전자문서 상신용 공장판매가 산출 문서를 자동으로 만들어요',
+     tip:"ERP '제품 제조원가 요청 결과내역' 표를 붙여넣으면 공장판매가를 계산해 EP 상신용 문서를 만들어요.",
+     help:['문서번호를 넣고 브랜드(시디즈 / 관계사)를 골라요.',
+       "ERP '제품 제조원가 요청 결과내역'에서 표를 드래그 → 복사 → 아래 붙여넣기 칸에 Ctrl+V. 단품코드로 [원가 불러오기]를 해도 돼요.",
+       '품목마다 표준품 / 주문품 구분을 확인해요 (주문품은 5% 가산).',
+       '[HTML 문서 다운로드]로 내려받아 EP 전자문서 상신에 붙여요. 문구는 3.2 문서 서식에서 바꿔요.']},
+    {v:'audit',n:'2.2 등록가 점검',t:'등록가 점검',
+     sub:'제품별 제조원가를 실시간으로 가져와 공장판매가를 계산하고, 등록가와 비교해 이윤 / 손해를 봐요',
+     tip:'제품별 제조원가로 공장판매가를 다시 계산해 등록 공장판매가와 비교해요. 등록 − 계산이 − 면 등록가가 원가보다 낮은 품목이에요.',
+     help:['브랜드에 따라 품목이 나뉘어요: 시디즈 = 시디즈제품, 관계사 = 사무의자제품 · 일룸의자제품. 요율도 그 브랜드 요율로 계산해요.',
+       '표준품 / 주문품, 사용 / 개발 구분으로 거르고, 차이 방향(−만 / +만)과 차이 %로 걸러요. −만을 고르면 − 가 큰 것부터 보여요.',
+       '등록 − 계산: − 면 등록가가 계산값보다 낮음(손해), + 면 높음(이윤). 차이율 = (등록 − 계산) ÷ 등록.',
+       "'원가 · 등록가 빠짐'을 고르면 원가가 없거나 단가 없는 자재 · 임시 등록가(1원 등)가 있는 품목을 봐요. [CSV 저장]으로 내려받아요."]}]},
+  {g:'3. 설정',icon:'gear',items:[
+    {v:'set:brand',n:'3.1 브랜드 요율',t:'브랜드 요율',
+     sub:'브랜드별 제조경비 배부율 · 공장마진율 · 수수료 · 주문품 추가요율',
+     tip:'공장판매가 계산에 쓰는 브랜드별 요율이에요. 바꾸면 [설정 저장]을 눌러요.',
+     help:['제조경비 배부율(노무비 ×), 공장마진율, 수수료(기획/개발 · 재고보관료), 주문품 추가요율을 정해요.',
+       '[설정 저장]은 이 브라우저에 저장돼요. [기본값으로 초기화]로 처음 값으로 돌려요.']},
+    {v:'set:tmpl',n:'3.2 문서 서식',t:'문서 서식',
+     sub:'공장판매가 산출 문서에 들어가는 문구',
+     tip:'2.1 공판가 산출 문서의 제목 · 개요 · 항목 문구를 바꿔요.',
+     help:['문서에 들어가는 문구를 고치고 [설정 저장]을 눌러요. {brand}는 브랜드명으로 바뀌어요.']}]}
+];
+const MENU_ITEMS=MENU.flatMap(g=>g.items);
+function renderSide(){
+  $('side').innerHTML=MENU.map(g=>`<div class="side-g"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${ICON[g.icon]}</svg>${g.g}</div>`+
+    g.items.map(m=>`<div class="side-i${m.v===view?' on':''}"><a data-v="${m.v}">${m.n}</a><span class="qm" tabindex="0">?<span class="tip">${esc(m.tip)}</span></span></div>`).join('')).join('');
+  $('side').querySelectorAll('a[data-v]').forEach(a=>a.addEventListener('click',()=>setView(a.dataset.v)));
+  $('side').querySelectorAll('.qm').forEach(q=>q.addEventListener('mouseenter',()=>{   // 툴팁은 메뉴 오른쪽에 (메뉴 칸 밖으로 나가도 보이게 fixed)
+    const r=q.getBoundingClientRect(),t=q.querySelector('.tip');t.style.left=(r.right+10)+'px';t.style.top=Math.min(r.top-6,innerHeight-170)+'px';
+  }));
+}
 function setView(v){
-  view=v;
-  document.querySelectorAll('#viewTabs button').forEach(b=>b.classList.toggle('v-act',b.dataset.v===v));
-  [['calc','viewCalc'],['audit','viewAudit'],['cmp','viewCmp']].forEach(([k,id])=>{$(id).style.display=k===v?'':'none';});
+  const m=MENU_ITEMS.find(x=>x.v===v)||MENU_ITEMS[0];v=m.v;view=v;
+  const set=v.startsWith('set:');if(set)sTopTab=v.slice(4);
+  [['calc','viewCalc'],['audit','viewAudit'],['cmp','viewCmp'],['hist','viewHist']].forEach(([k,id])=>{$(id).style.display=k===v?'':'none';});
+  $('viewSet').style.display=set?'':'none';
   $('docField').style.display=v==='calc'?'':'none';
+  $('dataBar').style.display=$('brandTabs').style.display=set||v==='hist'?'none':'';
+  $('pageTtl').textContent=m.t;$('pageSub').textContent=m.sub;
+  $('pageHelp').innerHTML=`<b>사용 방법</b><ol>${m.help.map(h=>`<li>${esc(h)}</li>`).join('')}</ol>`;
+  history.replaceState(null,'','#'+v);renderSide();
+  if(set)renderSPanel();
   if(v==='cmp'&&!$('cmpOut'))renderCmp();
+  if(v==='hist')renderHist();
   refresh();
 }
-document.querySelectorAll('#viewTabs button').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.v)));
+$('pageQm').addEventListener('click',()=>$('pageHelp').classList.toggle('open'));
+{let t;$('gq').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{hist.q=e.target.value.trim();if(view!=='hist')setView('hist');else{$('histQ').value=hist.q;loadHist();}},300);});}
+$('gq').addEventListener('keydown',e=>{if(e.key==='Enter'){hist.q=e.target.value.trim();setView('hist');}});
 $('lkBtn').addEventListener('click',lookup);onEnter(['lkCode','lkColor'],lookup);
 
 /* ── 원가 자료 ──
@@ -1143,7 +1241,7 @@ async function initData(){
 }
 
 /* ── 초기 실행 ── */
-load();renderBTabs();renderDocH();
+load();renderBTabs();renderDocH();setView(decodeURIComponent(location.hash.slice(1))||'cmp');
 $('dataFile').addEventListener('change',e=>{if(e.target.files.length)uploadFiles([...e.target.files]);e.target.value='';});
 initData();
 </script>
