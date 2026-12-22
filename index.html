@@ -1214,7 +1214,7 @@ $('lkBtn').addEventListener('click',lookup);onEnter(['lkCode','lkColor'],lookup)
 
 /* ── 원가 자료 ──
    이 PC(server.py, 데이터링크 직접 조회) 또는 허브 배포본(사내 DB에 올린 원가)에서 같은 API로 읽는다.
-   허브에서는 [원가 파일 올리기]나 이 PC의 `python server.py push`로 올린 자료를 모두가 같이 본다 */
+   허브에서는 이 PC의 `python server.py push`(매일 아침 예약)나 [원가 파일 올리기](?upload)로 올린 자료를 모두가 같이 본다 */
 let mode='',info=null;
 function parseCsv(text){
   const out=[];let row=[],f='',q=false;
@@ -1267,9 +1267,10 @@ function renderDataBar(){
   if(mode==='dw'){b.innerHTML='<span class="note">원가: 데이터링크 실시간 조회 (이 PC 조회 서버)</span>';return;}
   if(mode!=='db'){b.innerHTML='<span class="note bad" id="dataMsg">원가 조회 서버가 없어요. 표 붙여넣기는 그대로 쓸 수 있어요</span>';return;}
   const it=info.items,at=it&&it.loadedAt,age=at?Math.floor((Date.now()-new Date(at.replace(' ','T')))/864e5):null;
-  b.innerHTML=`<button class="btn" id="dataBtn">원가 파일 올리기</button>
+  // 원가는 이 PC가 매일 아침 자동으로 올린다. 손으로 올리는 버튼은 주소 끝에 ?upload 를 붙였을 때만 보인다 (자동 올리기가 안 된 날 대비)
+  b.innerHTML=`${new URLSearchParams(location.search).has('upload')?'<button class="btn" id="dataBtn">원가 파일 올리기</button>':''}
     <span class="note${!it||age>=2?' bad':''}" id="dataMsg">${it?`원가 기준 ${esc(at||'-')}${age>=2?` (${age}일 전)`:''} · 품목 ${fmt(it.n)} · BOM ${fmt((info.bom||{}).n||0)}줄 · 자재단가 ${fmt((info.mats||{}).n||0)} · 올린 시각 ${esc((it.uploadedAt||'').slice(0,16).replace('T',' '))}`:'원가 자료가 없어요. 이 PC에서 만든 원가 파일 3개를 함께 올려 주세요'}</span>`;
-  $('dataBtn').addEventListener('click',()=>$('dataFile').click());
+  if($('dataBtn'))$('dataBtn').addEventListener('click',()=>$('dataFile').click());
 }
 async function initData(){
   try{const r=await fetch('/api/info');const j=await r.json();mode=j.mode;info=j.data||{};}catch(e){mode='';}

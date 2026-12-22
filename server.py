@@ -296,10 +296,18 @@ def push():
     import tempfile, urllib.error, urllib.request
     e = settings()
     session, app = e.get('FP_HUB_SESSION'), e.get('FP_APP_URL', 'https://factory-price-calc.app1.hub.fursys.com').rstrip('/')
-    if not session:
-        sys.exit('.env.local 에 FP_HUB_SESSION= (공장판매가 앱에 로그인한 브라우저의 __hub_session 쿠키 값)을 넣어 주세요')
+    if os.environ.get('DATABASE_URL'):   # 사내 DB 주소가 있으면 허브 로그인 없이 DB에 바로 올린다 (매일 예약 실행용: 로그인 만료가 없음)
+        import store
+        app = '사내 DB'
 
-    def call(body):
+        def call(body):
+            return store.upload(body)
+    elif not session:
+        sys.exit('.env.local 에 FP_HUB_SESSION= (공장판매가 앱에 로그인한 브라우저의 __hub_session 쿠키 값)을 넣어 주세요')
+    else:
+        call = None
+
+    def hub_call(body):
         req = urllib.request.Request(app + '/api/upload', json.dumps(body, ensure_ascii=False).encode('utf-8'), method='POST',
                                      headers={'Content-Type': 'application/json', 'Cookie': f'__hub_session={session}'})
         try:
@@ -317,6 +325,7 @@ def push():
             sys.exit(f"올리기 실패: {j.get('error', j)}")
         return j
 
+    call = call or hub_call
     with tempfile.TemporaryDirectory() as tmp:
         day = export(tmp)
         for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
@@ -329,6 +338,8 @@ def push():
                 call({'kind': kind, 'step': 'rows', 'head': head, 'rows': data[i:i + 5000]})
             print(f"{name}: {call({'kind': kind, 'step': 'finish'})['rows']:,}행 올림")
     print('완료 →', app)
+    if app == '사내 DB' and store._pool:
+        store._pool.close()
 
 
 if __name__ == '__main__':

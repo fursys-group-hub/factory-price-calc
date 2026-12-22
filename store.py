@@ -171,9 +171,11 @@ def api_quotes(q, need):
     with connect() as cn:
         _quotes_table(cn)
         word = '%' + q.get('q', '').replace('%', '') + '%'
+        bare = '%' + ''.join(c for c in q.get('q', '') if c not in '%- ') + '%'   # 의뢰번호·코드는 - 와 띄어쓰기 없이도 찾는다 (F20261201596 = F2026-12-01-596)
         cur = cn.execute(f"""SELECT {LIST} FROM fp_quotes
-            WHERE req_no ILIKE %s OR req_text ILIKE %s OR after_code ILIKE %s OR base_code ILIKE %s
-            ORDER BY saved_at DESC LIMIT 300""", (word, word, word, word))
+            WHERE replace(replace(req_no, '-', ''), ' ', '') ILIKE %s OR req_text ILIKE %s
+               OR replace(after_code, '-', '') ILIKE %s OR replace(base_code, '-', '') ILIKE %s
+            ORDER BY saved_at DESC LIMIT 300""", (bare, word, bare, bare))
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 
