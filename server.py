@@ -18,7 +18,11 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 COST = 'sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01'
 MASTER = '[group].DM_ERP_사별단품마스터목록_TII0040_M01'
-KIND = "제품구분 IN (N'시디즈제품', N'사무의자제품', N'일룸의자제품')"   # 앱에 나오는 품목. 화면에서 시디즈=시디즈제품, 관계사=사무의자·일룸의자제품으로 나눈다
+KIND = "제품구분 IN (N'시디즈제품', N'사무의자제품', N'일룸의자제품')"   # 등록가 점검 대상. 화면에서 시디즈=시디즈제품, 관계사=사무의자·일룸의자제품으로 나눈다
+# 제품구분 표시: 시디즈 마스터는 제품구분 그대로, 다른 회사(퍼시스·팀스·일룸…) 품목은 '회사·제품구분' — 화면의 복합 주문품에서 기준품으로 쓴다
+GRP = "CASE WHEN m.회사=N'시디즈' THEN m.제품구분 ELSE m.회사+N'·'+ISNULL(m.제품구분, N'') END"
+# 같은 코드·색상이 여러 회사 마스터에 있으면 시디즈 줄을 먼저
+PICK = "ROW_NUMBER() OVER (PARTITION BY 단품코드, 단품색상 ORDER BY CASE WHEN 회사=N'시디즈' THEN 0 ELSE 1 END, 최종변경일시 DESC)"
 PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
 PLANT = 'PSE'
 AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
@@ -66,8 +70,8 @@ def api_cost(q):
     rows = query(f"""SELECT [단품(재공)코드] AS code, [단품(재공)컬러] AS color, MAX([단품(재공)명]) AS name, {SUMS}
         FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드]=?{more}
         GROUP BY [단품(재공)코드], [단품(재공)컬러] ORDER BY 2""", PLANT, code, *args)
-    reg = {r['color']: r for r in query(f"""SELECT 단품색상 AS color, 단품명칭 AS name, 공장판매가 AS registered, 표준구분 AS std, 사용구분 AS used, 제품구분 AS grp
-        FROM {MASTER} WHERE 회사=N'시디즈' AND {KIND} AND 단품코드=?""", code)}
+    reg = {r['color']: r for r in query(f"""SELECT color, name, registered, std, used, grp FROM (SELECT m.단품색상 AS color, m.단품명칭 AS name,
+          m.공장판매가 AS registered, m.표준구분 AS std, m.사용구분 AS used, {GRP} AS grp, {PICK} AS rn FROM {MASTER} m WHERE m.단품코드=?) x WHERE rn=1""", code)}
     rows = [r for r in rows if r['color'] in reg]
     for r in rows:
         m = reg.get(r['color'], {})
@@ -96,6 +100,15 @@ def api_labor(q):
     return query(f"""SELECT 자재코드 AS code, 자재컬러 AS color, MAX(자재명칭) AS name, N'원가 BOM 가공비' AS vendor, [자재(가공)단가] AS price, 'labor' AS kind
         FROM {COST} WHERE 사업장코드=? AND 자재코드 IN (?, ?) AND [자재비/가공비]=N'가공비'
         GROUP BY 자재코드, 자재컬러, [자재(가공)단가] ORDER BY 자재컬러, COUNT(*) DESC""", PLANT, q['code'], q['code'] + '-R000')
+
+
+def api_items(q):
+    """기준품 고르기 목록: 단품코드 앞글자로 평택 원가가 있는 제품 (코드·색상·명칭). 브랜드 거르기는 화면에서"""
+    return query(f"""SELECT TOP 300 code, color, name, used, grp FROM (SELECT c.k AS code, c.col AS color, m.단품명칭 AS name, m.사용구분 AS used, {GRP} AS grp,
+          {PICK.replace('단품코드', 'm.단품코드').replace('단품색상', 'm.단품색상').replace('회사', 'm.회사').replace('최종변경일시', 'm.최종변경일시')} AS rn
+        FROM (SELECT DISTINCT [단품(재공)코드] AS k, [단품(재공)컬러] AS col FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' AND [단품(재공)코드] LIKE ?) c
+        JOIN {MASTER} m ON m.단품코드=c.k AND m.단품색상=c.col) x WHERE rn=1
+        ORDER BY CASE used WHEN N'사용' THEN 0 WHEN N'개발' THEN 1 ELSE 2 END, code, color""", PLANT, need(q, 'q').upper() + '%')
 
 
 def api_base(q):
@@ -142,12 +155,12 @@ import importlib.util
 MODE = 'db' if os.environ.get('DATABASE_URL') else 'dw' if importlib.util.find_spec('pyodbc') else 'none'
 if MODE == 'db':
     import store
-    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit,
+    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit, '/api/items': store.api_items,
            '/api/quotes': store.api_quotes, '/api/quote': store.api_quote}
 elif MODE == 'none':
     API = {}
 else:
-    API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit}
+    API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit, '/api/items': api_items}
 
 
 def plain(v):
@@ -221,16 +234,17 @@ def export(folder):
     """허브 앱에 올릴 원가 파일 3개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
     t = time.time()
     day = dt.date.today().strftime('%Y%m%d')
-    flag = "CASE WHEN m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
+    flag = f"CASE WHEN m.회사=N'시디즈' AND m.{KIND} AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
     items = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, MAX([단품(재공)명]) AS nm, {SUMS}
           FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' GROUP BY [단품(재공)코드], [단품(재공)컬러]),
-        m AS (SELECT * FROM {MASTER} WHERE 회사=N'시디즈' AND {KIND})
+        m AS (SELECT * FROM (SELECT *, {PICK} AS rn FROM {MASTER} WHERE 단품코드 IN (SELECT k FROM c)
+                UNION ALL SELECT *, 1 FROM {MASTER} WHERE 회사=N'시디즈' AND {KIND} AND 단품코드 NOT IN (SELECT k FROM c)) x WHERE rn=1)
         SELECT c.k AS 단품코드, c.col AS 색상, ISNULL(m.단품명칭, c.nm) AS 단품명칭, m.표준구분, m.사용구분, m.공장판매가 AS 등록공장판매가,
           CONVERT(char(10), m.최종변경일시, 23) AS 마스터변경일, c.material AS 재료비, c.labor AS 노무비, c.noPrice AS 단가없는자재, 1 AS 원가있음,
-          {flag} AS 점검대상, CONVERT(char(16), c.loadedAt, 120) AS 원가기준, m.제품구분
+          {flag} AS 점검대상, CONVERT(char(16), c.loadedAt, 120) AS 원가기준, {GRP} AS 제품구분
         FROM c JOIN m ON m.단품코드=c.k AND m.단품색상=c.col
         UNION ALL
-        SELECT m.단품코드, m.단품색상, m.단품명칭, m.표준구분, m.사용구분, m.공장판매가, CONVERT(char(10), m.최종변경일시, 23), NULL, NULL, NULL, 0, 1, NULL, m.제품구분 FROM m
+        SELECT m.단품코드, m.단품색상, m.단품명칭, m.표준구분, m.사용구분, m.공장판매가, CONVERT(char(10), m.최종변경일시, 23), NULL, NULL, NULL, 0, 1, NULL, {GRP} FROM m
         WHERE {flag}=1 AND NOT EXISTS (SELECT 1 FROM {COST} p WHERE p.사업장코드=? AND p.[상품/제품/재공]=N'제품' AND p.[단품(재공)코드]=m.단품코드 AND p.[단품(재공)컬러]=m.단품색상)""", PLANT, PLANT)
     seen, rows = set(), []
     for r in items:   # 사별단품마스터에 같은 코드·색상이 두 줄이면 첫 줄만

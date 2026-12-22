@@ -80,6 +80,12 @@ def api_material(q, need):
             WHERE code IN (%s, %s) AND kind='가공비' GROUP BY code, color, price ORDER BY color, count(*) DESC""", code, code + '-R000')   # 구매 단가가 없으면 가공비 코드
 
 
+def api_items(q, need):
+    """기준품 고르기 목록: 단품코드 앞글자로 (원가 있는 제품). 브랜드 거르기는 화면에서"""
+    return rows("""SELECT code, color, name, used, grp FROM fp_items WHERE has_cost=1 AND code LIKE %s
+        ORDER BY CASE used WHEN '사용' THEN 0 WHEN '개발' THEN 1 ELSE 2 END, code, color LIMIT 300""", need(q, 'q').upper().replace('%', '') + '%')
+
+
 def api_base(q, need):
     code = need(q, 'code')
     r = rows("SELECT name FROM fp_items WHERE code=%s LIMIT 1", code)
