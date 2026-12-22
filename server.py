@@ -249,6 +249,13 @@ def export(folder):
         lines += query(f"""SELECT [단품(재공)코드] AS 단품코드, [단품(재공)컬러] AS 색상, 자재코드, 자재컬러, 자재명칭,
               CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액
             FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
+    # 재공 BOM: 위 BOM에 가공비로 들어 있는 재공(-R000)의 풀린 BOM. 주문품 비교에서 재공째 빼고 더할 때 쓴다
+    wips = sorted({r['자재코드'] for r in lines if r['구분'] == '가공비'})
+    for i in range(0, len(wips), 500):
+        part = wips[i:i + 500]
+        lines += query(f"""SELECT [단품(재공)코드] AS 단품코드, [단품(재공)컬러] AS 색상, 자재코드, 자재컬러, 자재명칭,
+              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액
+            FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'재공' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
     mats = query(f"""SELECT 자재코드, 색상, 자재명, 거래처명 AS 거래처, 자재단가 AS 단가 FROM {PRICE}
         WHERE 사업장코드=? AND 거래구분=N'주거래' AND 상태=N'사용중' AND 확정구분 LIKE N'확정%' AND 통화='KRW'""", PLANT)
     out = Path(folder)

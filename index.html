@@ -928,12 +928,28 @@ async function addMaterial(){
     const hit=color?got.filter(g=>g.color===color):cs.length===1?got:[];
     if(!hit.length)return say('mMsg',got.length?`색상을 골라 주세요: ${cs.slice(0,25).join(', ')}${cs.length>25?` 외 ${cs.length-25}개`:''}`:'주거래처 확정 단가도, 원가 BOM의 가공비도 없는 코드예요. 코드를 확인해 주세요',true);
     const h=hit[0],kind=h.kind||'material',key=`${kind}|${h.code}|${h.color}`;
+    if(kind==='labor'){const r=await applyWip(h.code,h.color,1);if(r)return say('mMsg',r);}
     if(cmp.after.lines.some(l=>l.key===key))return say('mMsg','이미 들어 있는 자재예요. 표에서 수량을 바꿔 주세요',true);
     cmp.after.lines.push({...h,kind,qty:1,amount:h.price,key});
     cmp.after.edited=true;renderCmpResult();
     const many=new Set(hit.map(x=>x.price)).size>1;
     say('mMsg',`${h.name||h.code} ${kind==='labor'?'가공비로 ':''}추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
   }catch(e){say('mMsg',e.message,true);}
+}
+// 재공 BOM(풀린 자재·가공비)을 k개만큼 더하거나(+) 뺀다(−). 재공 BOM이 없으면 null
+async function applyWip(code,color,k){
+  const ws=mergeLines(await api('bom',{code,color}));
+  if(!ws.some(w=>w.kind==='material'))return null;   // 가공비 한 줄뿐이면 재공 BOM이 아님
+  const ls=cmp.after.lines,miss=[];
+  ws.forEach(w=>{
+    const l=ls.find(x=>x.key===w.key),q=w.qty*k,a=w.amount*k;
+    if(l){l.qty+=q;l.amount+=a;if(l.qty<=1e-6)ls.splice(ls.indexOf(l),1);}
+    else if(k>0)ls.push({...w,qty:q,amount:a});
+    else miss.push(w.code);
+  });
+  cmp.after.edited=true;renderCmpResult();
+  const nm=ws.filter(w=>w.kind==='material').length,nl=ws.length-nm,sum=ws.reduce((s,w)=>s+w.amount,0)*Math.abs(k);
+  return `${code}-${color} 재공 ${k>0?'추가':'빼기'}${Math.abs(k)!==1?` ×${+Math.abs(k).toFixed(3)}`:''}: 자재 ${nm}개 · 가공비 ${nl}개 · ${k>0?'+':'−'}${fmt(Math.round(sum))}원${miss.length?` · BOM에 없던 줄 ${miss.length}개(${miss.join(', ')})는 건너뜀`:''}`;
 }
 function renderCmp(){
   const side=(k,label,extra)=>`<div class="bar"><b>${label}</b><input id="${k}Code" placeholder="단품코드" value="${esc(cmp[k]?cmp[k].code:($(k+'Code')||{}).value||'')}"><input id="${k}Color" placeholder="색상" value="${esc(cmp[k]?cmp[k].color:($(k+'Color')||{}).value||'')}"><button class="btn btn-p" id="${k}Btn">불러오기</button>${extra||''}<span class="note" id="${k}Msg">${esc(cmp[k]?cmp[k].name||'':'')}</span></div>`;
@@ -1024,7 +1040,7 @@ function renderCmpResult(){
       <td class="r">${x.a?(l.kind==='labor'?+l.qty.toFixed(3):`<input class="cell-i" data-k="${esc(l.key)}" data-f="qty" value="${+l.qty.toFixed(4)}" aria-label="수량">`):'-'}</td>
       <td class="r">${x.a?`<input class="cell-i" data-k="${esc(l.key)}" data-f="price" value="${+l.price.toFixed(2)}" aria-label="단가">`:'-'}</td>
       <td class="r">${x.a?fmt(x.a.amount):'-'}</td><td class="r">${signed(x.delta)}</td>
-      <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
+      <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>${l.kind==='labor'?` <button class="x" data-wip="${esc(l.key)}" title="이 재공의 BOM(자재·가공비)을 소요량만큼 함께 빼요">재공째 빼기</button>`:''}`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
     </tbody></table></div>`;
   const showQuote=()=>{
     const v=pn(cmp.quote.replace(/[^\d.,]/g,''));
@@ -1044,6 +1060,10 @@ function renderCmpResult(){
     l.amount=l.kind==='labor'?(l.qty||1)*l.price:l.qty*l.price;cmp.after.edited=true;renderCmpResult();
   }));
   out.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines=cmp.after.lines.filter(l=>l.key!==b.dataset.rm);cmp.after.edited=true;renderCmpResult();}));
+  out.querySelectorAll('[data-wip]').forEach(b=>b.addEventListener('click',async()=>{
+    const l=cmp.after.lines.find(x=>x.key===b.dataset.wip);
+    try{const r=await applyWip(l.code,l.color,-(l.qty||1));say('mMsg',r||`${l.code}는 재공 BOM이 없어 가공비 줄만 [빼기]로 빼 주세요`,!r);}catch(e){say('mMsg',e.message,true);}
+  }));
   out.querySelectorAll('[data-undo]').forEach(b=>b.addEventListener('click',()=>{cmp.after.lines.push({...cmp.base.lines.find(l=>l.key===b.dataset.undo)});renderCmpResult();}));
 }
 
