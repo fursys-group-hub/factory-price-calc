@@ -151,12 +151,12 @@ def upload(body):
 
 
 # ── 주문품 단가 점검 기록: 의뢰번호로 나중에 찾아본다. 같은 의뢰를 다시 저장하면 새 줄로 쌓인다 (이력) ──
-QUOTE_COLS = [('reqNo', 'req_no'), ('reqText', 'req_text'), ('kind', 'kind'), ('brand', 'brand'),
+QUOTE_COLS = [('reqNo', 'req_no'), ('reqId', 'req_id'), ('reqText', 'req_text'), ('kind', 'kind'), ('brand', 'brand'),
               ('afterCode', 'after_code'), ('afterColor', 'after_color'), ('baseCode', 'base_code'), ('baseColor', 'base_color'),
               ('price', 'price'), ('exportPrice', 'export_price'), ('domesticPrice', 'domestic_price'), ('quote', 'quote'),
               ('changes', 'changes')]
 LIST = """id, to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt", saved_by AS "savedBy",
-    req_no AS "reqNo", req_text AS "reqText", kind, brand, after_code AS "afterCode", after_color AS "afterColor",
+    req_no AS "reqNo", req_id AS "reqId", req_text AS "reqText", kind, brand, after_code AS "afterCode", after_color AS "afterColor",
     base_code AS "baseCode", base_color AS "baseColor", price, export_price AS "exportPrice", domestic_price AS "domesticPrice",
     quote, changes"""
 
@@ -165,6 +165,7 @@ def _quotes_table(cn):
     cn.execute("""CREATE TABLE IF NOT EXISTS fp_quotes (id bigserial PRIMARY KEY, saved_at timestamptz NOT NULL DEFAULT now(), saved_by text,
         req_no text NOT NULL, req_text text, kind text, brand text, after_code text, after_color text, base_code text, base_color text,
         price float8, export_price float8, domestic_price float8, quote float8, changes text, data jsonb)""")
+    cn.execute("ALTER TABLE fp_quotes ADD COLUMN IF NOT EXISTS req_id text")   # 한 의뢰번호에 ID 여러 개
 
 
 def api_quotes(q, need):
@@ -173,9 +174,9 @@ def api_quotes(q, need):
         word = '%' + q.get('q', '').replace('%', '') + '%'
         bare = '%' + ''.join(c for c in q.get('q', '') if c not in '%- ') + '%'   # 의뢰번호·코드는 - 와 띄어쓰기 없이도 찾는다 (F20261201596 = F2026-12-01-596)
         cur = cn.execute(f"""SELECT {LIST} FROM fp_quotes
-            WHERE replace(replace(req_no, '-', ''), ' ', '') ILIKE %s OR req_text ILIKE %s
+            WHERE replace(replace(req_no, '-', ''), ' ', '') ILIKE %s OR req_id ILIKE %s OR req_text ILIKE %s
                OR replace(after_code, '-', '') ILIKE %s OR replace(base_code, '-', '') ILIKE %s
-            ORDER BY saved_at DESC LIMIT 300""", (bare, word, bare, bare))
+            ORDER BY saved_at DESC LIMIT 300""", (bare, word, word, bare, bare))
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 
@@ -193,7 +194,10 @@ def save_quote(body, user):
     vals = [body.get(k) for k, _ in QUOTE_COLS]
     with connect() as cn:
         _quotes_table(cn)
+        # 같은 의뢰번호 + ID(- · 띄어쓰기 · 대소문자 무시)는 한 줄만: 이전 기록을 지우고 최신으로 남긴다
+        gone = cn.execute("""DELETE FROM fp_quotes WHERE upper(regexp_replace(coalesce(req_no, ''), '[[:space:]-]', '', 'g')) = upper(regexp_replace(coalesce(%s, ''), '[[:space:]-]', '', 'g'))
+            AND upper(regexp_replace(coalesce(req_id, ''), '[[:space:]-]', '', 'g')) = upper(regexp_replace(coalesce(%s, ''), '[[:space:]-]', '', 'g'))""", [body.get('reqNo'), body.get('reqId')]).rowcount
         new = cn.execute(f"""INSERT INTO fp_quotes (saved_by, {', '.join(c for _, c in QUOTE_COLS)}, data)
             VALUES (%s, {', '.join(['%s'] * len(QUOTE_COLS))}, %s) RETURNING id""",
                          [user] + vals + [Jsonb(body.get('data'))]).fetchone()[0]
-    return {'ok': True, 'id': new}
+    return {'ok': True, 'id': new, 'replaced': gone}
