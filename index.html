@@ -1046,7 +1046,7 @@ async function loadAfter(){
     if(!lines.length)return say('afterMsg','원가 BOM이 없는 품목이에요',true);
     cmp.after={...h,registered:null,draft:true,lines,src:lines.map(l=>({...l}))};
     cmp.repl=null;cmp.saved=null;cmp.live=null;cmp.only=true;
-    renderCmp();say('afterMsg',`${h.name||''} · 이 BOM과 기준품의 자재비 차액으로 계산해요`);
+    renderCmp();say('afterMsg',`${h.name||''} · 이 BOM과 기준품의 자재비 · 가공비 차액으로 계산해요`);
   }catch(e){say('afterMsg',e.message,true);}
 }
 async function addMaterial(){
@@ -1171,7 +1171,7 @@ async function saveQuote(){
       reqNo:cmp.req.no,reqId:cmp.req.id||'',reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name+(cmp.req.mix?' · 복합':''),
       afterCode:cmp.after.code,afterColor:cmp.after.color,baseCode:cmp.base.code,baseColor:cmp.base.color,
       price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,
-      data:{brand:actId,rates:cmpBrand(),result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after,snapshot:snapshotHtml(quote)}})});
+      data:{brand:actId,rates:{...cmpBrand(),domLabor:c.domLabor},result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after,snapshot:snapshotHtml(quote)}})});
     say('saveMsg',`저장했어요 · ${cmp.req.no}${cmp.req.id?' / ID번호 '+cmp.req.id:''}${r&&r.replaced?' (같은 의뢰번호 · ID의 이전 기록을 최신으로 바꿨어요)':''}`);hist.q='';if($('histQ'))$('histQ').value='';loadHist();
   }catch(e){say('saveMsg',e.message,true);}
 }
@@ -1261,22 +1261,24 @@ function renderCmpResult(){
   const brand=cmpBrand(),bt=totals(cmp.base.lines),at=totals(cmp.after.lines);
   const bc=calc({...bt,isOrder:true},brand),ac=calc({...at,isOrder:true},brand);
   const d=diffLines(cmp.base.lines,cmp.after.lines),shown=cmp.only?d.filter(x=>x.st!=='같음'):d;
-  // 시디즈: 수출·내수 모두 주문품 원가로 다시 계산해 +5% · 관계사 내수: (기준품 현재 공장판매가 + 자재비 변동액) × 1.05
+  // 시디즈: 수출·내수 모두 주문품 원가로 다시 계산해 +5% · 관계사 내수: (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05
+  // 가공비 변동을 넣기 전에 저장한 기록(요율에 domLabor 없음)은 그때 방식 그대로 연다
+  const domLabor=!(cmp.saved&&brand===cmp.saved.rates)||!!brand.domLabor,labD=domLabor?at.labor-bt.labor:0;
   const sidiz=actId==='sidiz',up=1+brand.order/100,reg=cmp.base.registered>0?cmp.base.registered:null;
-  const dom0=sidiz?bc.op:reg&&ceil100(reg*up),dom=sidiz?ac.op:reg&&ceil100((reg+at.material-bt.material)*up);
+  const dom0=sidiz?bc.op:reg&&ceil100(reg*up),dom=sidiz?ac.op:reg&&ceil100((reg+at.material-bt.material+labD)*up);
   const pick=cmp.req.kind==='내수'?dom:ac.op;
-  cmp.calc={exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${x.st==='교체'?`${x.b.code} → `:''}${(x.a||x.b).isNew?'신규 '+(x.a||x.b).name:(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
+  cmp.calc={domLabor,exportPrice:ac.op,domesticPrice:dom,price:pick,changes:d.filter(x=>x.st!=='같음').map(x=>`${x.st} ${x.st==='교체'?`${x.b.code} → `:''}${(x.a||x.b).isNew?'신규 '+(x.a||x.b).name:(x.a||x.b).code}${(x.a||x.b).color?' '+(x.a||x.b).color:''} ${x.delta>0?'+':''}${Math.round(x.delta)}`).join('; ')};
   const cell=v=>v===null||v===undefined?'-':fmt(v),dif=(b,a)=>b===null||b===undefined||a===null||a===undefined?'-':signed(a-b);
   const row=(t,how,b,a,css='')=>`<tr${css?` style="${css}"`:''}><td class="l">${t}</td><td class="l how">${how}</td><td class="r">${cell(b)}</td><td class="r">${cell(a)}</td><td class="r">${dif(b,a)}</td></tr>`;
   const SUB='font-weight:700;background:#fafaf8',PICK='font-weight:700;background:#e8f5ef',head=t=>`<tr><td colspan="5" class="l" style="background:#f4f4f1;font-weight:700">${t}</td></tr>`;
-  const matD=at.material-bt.material,reg1=reg&&reg+matD,isDom=cmp.req.kind==='내수',splitDom=!sidiz;
+  const matD=at.material-bt.material,reg1=reg&&reg+matD+labD,isDom=cmp.req.kind==='내수',splitDom=!sidiz;
   const steps=row('재료비','자재비 합계',bt.material,at.material)+row('노무비','가공비 합계',bt.labor,at.labor)+row('제조경비',`노무비 × ${brand.mfg}`,bc.mc,ac.mc)
     +row('제조원가','재료비 + 노무비 + 제조경비',bc.b3,ac.b3,SUB)+row('이윤',`제조원가 × ${brand.margin}%`,bc.fm,ac.fm)
     +(brand.fees.length?brand.fees.map((f,i)=>row(`&nbsp;&nbsp;${esc(f.name)}`,`${feeBase(f)==='price'?'(제조원가 + 이윤, 100원 올림)':'제조원가'} × ${f.rate}%`,bc.feeAmts[i].amt,ac.feeAmts[i].amt)).join('')+row('일반관리비',brand.fees.map(f=>esc(f.name)).join(' + '),bc.ga,ac.ga):'')
     +row('공장판매가','제조원가 + 이윤'+(brand.fees.length?' + 일반관리비':'')+' → 100원 올림',bc.cp,ac.cp,SUB)+row(`주문품 ${brand.order}%`,`공장판매가 × ${brand.order}%`,bc.up,ac.up)
     +row(splitDom?'수출 주문품 단가':'주문품 단가 (수출 · 내수 같음)',`공장판매가 + 주문품 ${brand.order}% → 100원 올림`,bc.op,ac.op,splitDom&&isDom?SUB:PICK);
-  const domSteps=splitDom?head('내수 주문품 계산 (등록 공장판매가 기준)')+(reg?row('기준품 등록 공장판매가','ERP에 등록된 현재 공장판매가'+(isOrd(cmp.base)?'<br><b style="color:#c0392b">기준품이 주문품 코드예요. 등록가에 주문품 5%가 이미 들어 있으면 5%가 두 번 붙어요</b>':''),reg,reg)+row('자재비 변동','주문품 재료비 − 기준품 재료비 (가공비 변동은 넣지 않음)',0,matD)
-    +row('합계','등록 공장판매가 + 자재비 변동',reg,reg1,SUB)+row(`주문품 ${brand.order}%`,`합계 × ${brand.order}%`,reg*brand.order/100,reg1*brand.order/100)
+  const domSteps=splitDom?head('내수 주문품 계산 (등록 공장판매가 기준)')+(reg?row('기준품 등록 공장판매가','ERP에 등록된 현재 공장판매가'+(isOrd(cmp.base)?'<br><b style="color:#c0392b">기준품이 주문품 코드예요. 등록가에 주문품 5%가 이미 들어 있으면 5%가 두 번 붙어요</b>':''),reg,reg)+row('자재비 변동','주문품 재료비 − 기준품 재료비',0,matD)+(domLabor?row('가공비 변동','주문품 노무비 − 기준품 노무비',0,labD):'')
+    +row('합계','등록 공장판매가 + 자재비 변동'+(domLabor?' + 가공비 변동':''),reg,reg1,SUB)+row(`주문품 ${brand.order}%`,`합계 × ${brand.order}%`,reg*brand.order/100,reg1*brand.order/100)
     +row('내수 주문품 단가',`합계 + 주문품 ${brand.order}% → 100원 올림`,dom0,dom,isDom?PICK:SUB):'<tr><td colspan="5" class="l">기준품 등록 공장판매가가 없어 내수 단가를 낼 수 없어요</td></tr>'):'';
   cmp.stepsHtml=steps+domSteps;
   const sv=cmp.saved;
@@ -1351,10 +1353,10 @@ const MENU=[
      tip:'기준품을 불러와 BOM을 빼고 더하면 수출·내수 주문품 단가가 바로 나와요. 의뢰번호를 넣고 [점검 기록 저장]을 누르면 이력으로 남아요.',
      help:['위에서 요율 브랜드(시디즈 / 관계사)를 고르고 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요. 기준품은 시디즈 = 시디즈제품, 관계사 = 사무의자 · 일룸의자제품에서 골라요. 다른 구분의 품목을 기준품으로 쓸 때(예: 퍼시스 품목을 시디즈에서 주문품으로 진행)는 [복합 주문품]에 체크해요 — 기준품은 구분 없이, 요율은 고른 브랜드로 계산해요.',
        '기준품 칸에 단품코드 앞 몇 글자만 치면 아래에 코드 · 색상 목록이 나와요. 골라서 누르면(↑↓ · Enter도 돼요) 기준품 BOM이 그대로 복사돼요.',
-       '공판가와 BOM을 다른 품목에서 가져올 때(관계사 내수): 기준품에 공판가를 쓸 코드를 먼저 불러오고, [주문품 BOM]에 원하는 BOM의 코드를 불러와요. 내수 단가 = (기준품 등록 공장판매가 + 두 BOM의 자재비 차액) × 1.05로 계산돼요.',
+       '공판가와 BOM을 다른 품목에서 가져올 때(관계사 내수): 기준품에 공판가를 쓸 코드를 먼저 불러오고, [주문품 BOM]에 원하는 BOM의 코드를 불러와요. 내수 단가 = (기준품 등록 공장판매가 + 두 BOM의 자재비 · 가공비 차액) × 1.05로 계산돼요.',
        '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
-       '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동액) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
+       '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
        'ERP에 없는 신규 자재는 [신규 자재]에 명칭 · 견적 단가 · 수량을 넣어요. 자재를 바꿀 때는 그 줄의 [교체]를 누르고 새 자재(코드 또는 신규 자재)를 넣으면 같은 수량으로 들어가고, 빠진 자재와 새 자재가 한 줄로 묶여 보여요. 따로 빼고 추가했다면 추가한 자재 아래 칸에서 어느 자재 대신인지 고르면 묶여요.',
        '[현재 BOM 확인]은 ERP에 지금 등록된 BOM을 불러와 다른 점을 보여 줘요. [모두 반영]을 누르면 기준품 · 주문품에 함께 들어가요 (단가는 하루 전 데이터링크 기준).',
        '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
