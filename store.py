@@ -158,7 +158,7 @@ QUOTE_COLS = [('reqNo', 'req_no'), ('reqId', 'req_id'), ('reqText', 'req_text'),
 LIST = """id, to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt", saved_by AS "savedBy",
     req_no AS "reqNo", req_id AS "reqId", req_text AS "reqText", kind, brand, after_code AS "afterCode", after_color AS "afterColor",
     base_code AS "baseCode", base_color AS "baseColor", price, export_price AS "exportPrice", domestic_price AS "domesticPrice",
-    quote, changes"""
+    quote, changes, (data->>'snapshot') IS NOT NULL AS "hasSnap" """
 
 
 def _quotes_table(cn):

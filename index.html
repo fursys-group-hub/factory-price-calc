@@ -307,6 +307,14 @@ tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gon
   </div>
 </div>
 
+<!-- 주문품 이력 저장본 -->
+<div class="modal-overlay hidden" id="snapModal">
+  <div class="modal" style="max-width:1100px;width:95%;height:88vh">
+    <div class="modal-hdr"><span class="modal-ttl" id="snapTtl"></span></div>
+    <iframe id="snapFrame" title="저장본" sandbox="allow-same-origin allow-modals" style="flex:1;border:0;width:100%"></iframe>
+    <div class="modal-ftr"><button class="m-cancel" id="snapClose">닫기</button><button class="m-confirm" id="snapPrint">인쇄 / PDF 저장</button></div>
+  </div>
+</div>
 <!-- 단가 재확인 -->
 <div class="modal-overlay hidden" id="warnModal">
   <div class="modal" style="max-width:760px;width:92%">
@@ -820,6 +828,8 @@ function showConfirmModal(){
   document.getElementById('confirmModal').classList.remove('hidden');
 }
 function closeModal(){document.getElementById('confirmModal').classList.add('hidden');}
+document.getElementById('snapClose').addEventListener('click',()=>document.getElementById('snapModal').classList.add('hidden'));
+document.getElementById('snapPrint').addEventListener('click',()=>document.getElementById('snapFrame').contentWindow.print());
 document.getElementById('warnOk').addEventListener('click',()=>document.getElementById('warnModal').classList.add('hidden'));
 document.getElementById('modalClose').addEventListener('click',closeModal);
 document.getElementById('modalCancel').addEventListener('click',closeModal);
@@ -1105,6 +1115,32 @@ async function jsonCall(url,opt){
   if(!res.ok)throw Error(j.error||`실패 (${res.status})`);
   return j;
 }
+// 저장 순간의 화면 사본: 요율 · 계산 과정 · 자재별 단가 전체. 나중에 단가 · 요율 · 계산식이 바뀌어도 이 문서는 그대로다
+function snapshotHtml(quote){
+  const r=cmp.req,b=cmp.base,br=cmpBrand(),c=cmp.calc,m=(v,d=0)=>v===null||v===undefined?'-':(+v).toLocaleString('ko-KR',{maximumFractionDigits:d});
+  const ls=diffLines(b.lines,cmp.after.lines),info=[['의뢰번호',r.no+(r.id?' / ID '+r.id:'')],['의뢰내용',r.text||'-'],['구분',r.kind+(r.mix?' · 복합 주문품':'')],['기준품',`${b.code}-${b.color} ${b.name||''}`],
+    ['저장 시각',new Date().toLocaleString('ko-KR')],['원가 기준',(b.loadedAt||'-').replace('T',' ')],
+    ['적용 요율',`${br.name}: 제조경비 노무비 × ${br.mfg} · 이윤 ${br.margin}%${br.fees.map(f=>` · ${f.name} ${f.rate}%`).join('')} · 주문품 ${br.order}%`],
+    ['주문품 단가',`수출 ${m(c.exportPrice)}원 · 내수 ${m(c.domesticPrice)}원`+(quote?` · CU+ 견적 ${m(quote)}원`:'')]];
+  const three=l=>l?`<td class="r">${m(l.qty,4)}</td><td class="r">${m(l.price,2)}</td><td class="r">${m(l.amount)}</td>`:'<td class="r">-</td><td class="r">-</td><td class="r">-</td>';
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>주문품 단가 ${esc(r.no)}${r.id?' '+esc(r.id):''}</title><style>
+body{font-family:'맑은 고딕',sans-serif;font-size:12px;color:#111;margin:18px}h1{font-size:17px;margin:0 0 10px}h2{font-size:13px;margin:16px 0 6px}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:4px 6px;text-align:center}th{background:#f2f2f0}.l{text-align:left}.r{text-align:right}.up{color:#a32d2c}.dn{color:#185FA5}.how{color:#777}
+.info th{width:90px;text-align:left}.info td{text-align:left}tr.chg td{background:#fff8e8}tr{page-break-inside:avoid}@media print{body{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>
+<h1>주문품 단가 산정 기록</h1><table class="info">${info.map(([k,v])=>`<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table>
+<h2>계산 과정</h2><table><thead><tr><th>항목</th><th>계산 방법</th><th>기준품</th><th>주문품</th><th>차이</th></tr></thead><tbody>${cmp.stepsHtml}</tbody></table>
+<h2>자재 · 가공비 단가 (${ls.length}줄, 노란 줄은 달라진 것)</h2><table><thead><tr><th rowspan="2">변경</th><th rowspan="2">구분</th><th rowspan="2">코드</th><th rowspan="2">색상</th><th rowspan="2">명칭</th><th colspan="3">기준품</th><th colspan="3">주문품</th><th rowspan="2">차이</th></tr><tr><th>수량</th><th>단가</th><th>금액</th><th>수량</th><th>단가</th><th>금액</th></tr></thead><tbody>
+${ls.map(x=>{const l=x.a||x.b,two=k=>x.a&&x.b&&(x.a[k]||'')!==(x.b[k]||'')?`${esc(x.b[k])||'-'}<br>→ ${esc(x.a[k])||'-'}`:esc(l[k]);
+    return `<tr${x.st==='같음'?'':' class="chg"'}><td>${x.st}</td><td>${l.kind==='labor'?'가공비':'자재비'}</td><td>${two('code')}</td><td>${two('color')}</td><td class="l">${two('name')}</td>${three(x.b)}${three(x.a)}<td class="r">${m(x.delta)}</td></tr>`;}).join('')}
+</tbody></table></body></html>`;
+}
+// 사본 보기: 스크립트가 돌지 않는 틀(sandbox) 안에 보여 준다
+async function showSnap(id){
+  try{
+    const h=(await jsonCall('/api/quote?id='+id)).rows[0];
+    $('snapFrame').srcdoc=h.data.snapshot;$('snapTtl').textContent=`${h.reqNo}${h.reqId?' / '+h.reqId:''} · ${h.savedAt} 저장본`;$('snapModal').classList.remove('hidden');
+  }catch(e){say('histMsg',e.message,true);}
+}
 async function saveQuote(){
   if(!cmp.req.no)return say('saveMsg','위 [의뢰]에 의뢰번호를 넣어 주세요',true);
   const c=cmp.calc,quote=pn(cmp.quote.replace(/[^\d.,]/g,''))||null;
@@ -1114,7 +1150,7 @@ async function saveQuote(){
       reqNo:cmp.req.no,reqId:cmp.req.id||'',reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name+(cmp.req.mix?' · 복합':''),
       afterCode:cmp.after.code,afterColor:cmp.after.color,baseCode:cmp.base.code,baseColor:cmp.base.color,
       price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,
-      data:{brand:actId,rates:cmpBrand(),result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after}})});
+      data:{brand:actId,rates:cmpBrand(),result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after,snapshot:snapshotHtml(quote)}})});
     say('saveMsg',`저장했어요 · ${cmp.req.no}${cmp.req.id?' / ID번호 '+cmp.req.id:''}${r&&r.replaced?' (같은 의뢰번호 · ID의 이전 기록을 최신으로 바꿨어요)':''}`);hist.q='';if($('histQ'))$('histQ').value='';loadHist();
   }catch(e){say('saveMsg',e.message,true);}
 }
@@ -1131,8 +1167,9 @@ async function loadHist(){
     $('histOut').innerHTML=rows.length?`<div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>저장 시각</th><th>의뢰번호</th><th>ID번호</th><th>의뢰내용</th><th>구분</th><th>요율</th><th>기준품</th><th>주문품 단가</th><th>CU+ 견적</th><th>차이</th><th>바뀐 자재</th><th>저장한 사람</th><th></th></tr></thead><tbody>
       ${rows.map(h=>`<tr><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td>${esc(h.reqId||'')}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
         <td>${esc(h.baseCode)}-${esc(h.baseColor)}</td><td class="r">${h.price?fmt(h.price):'-'}</td><td class="r">${h.quote?fmt(h.quote):'-'}</td>
-        <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td><td><button class="x" data-open="${h.id}">열기</button></td></tr>`).join('')}
+        <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td><td>${h.hasSnap?`<button class="x" data-snap="${h.id}" title="저장한 순간의 단가 · 요율 · 계산 과정 (고칠 수 없는 사본)">저장본</button> `:''}<button class="x" data-open="${h.id}">열기</button></td></tr>`).join('')}
       </tbody></table></div>`:'';
+    $('histOut').querySelectorAll('[data-snap]').forEach(b=>b.addEventListener('click',()=>showSnap(b.dataset.snap)));
     $('histOut').querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>openQuote(b.dataset.open)));
   }catch(e){say('histMsg',e.message,true);$('histOut').innerHTML='';}
 }
@@ -1219,6 +1256,7 @@ function renderCmpResult(){
   const domSteps=splitDom?head('내수 주문품 계산 (등록 공장판매가 기준)')+(reg?row('기준품 등록 공장판매가','ERP에 등록된 현재 공장판매가',reg,reg)+row('자재비 변동','주문품 재료비 − 기준품 재료비 (가공비 변동은 넣지 않음)',0,matD)
     +row('합계','등록 공장판매가 + 자재비 변동',reg,reg1,SUB)+row(`주문품 ${brand.order}%`,`합계 × ${brand.order}%`,reg*brand.order/100,reg1*brand.order/100)
     +row('내수 주문품 단가',`합계 + 주문품 ${brand.order}% → 100원 올림`,dom0,dom,isDom?PICK:SUB):'<tr><td colspan="5" class="l">기준품 등록 공장판매가가 없어 내수 단가를 낼 수 없어요</td></tr>'):'';
+  cmp.stepsHtml=steps+domSteps;
   const sv=cmp.saved;
   const gone=d.filter(x=>!x.a||x.st==='교체').map(x=>x.b);
   // 교체 줄: 빠진 자재(위)와 새 자재(아래)를 한 줄로. 추가한 자재는 어느 자재 대신인지 고를 수 있다
@@ -1302,6 +1340,7 @@ const MENU=[
      tip:'저장한 주문품 점검 기록을 의뢰번호 · 의뢰내용 · 단품코드로 찾고, [열기]로 그때 BOM과 단가를 다시 봐요. 맨 위 검색칸에서도 바로 찾을 수 있어요.',
      help:['맨 위 검색칸이나 아래 찾기 칸에 의뢰번호 · 의뢰내용 · 단품코드를 넣어요 (일부만 넣어도 돼요).',
        '[열기]를 누르면 그때 저장한 BOM · 단가 · 요율 · 견적으로 1.1 주문품 단가 산정 화면이 열려요. 지금 기준은 [현재 요율로 다시 계산], [현재 BOM 확인]으로 비교해요.',
+       '[저장본]은 저장한 순간의 요율 · 계산 과정 · 자재별 단가를 그대로 남긴 사본이에요. 나중에 단가나 요율이 바뀌어도 변하지 않고, [인쇄 / PDF 저장]으로 뽑을 수 있어요.',
        '같은 의뢰번호 + ID로 다시 저장하면 이전 기록을 최신 것으로 바꿔요 (- · 띄어쓰기는 무시). 한 의뢰번호에 ID가 여러 개면 ID별로 따로 남아요. 저장한 사람은 허브 로그인 사용자예요.']}]},
   {g:'2. 공장판매가',icon:'doc',items:[
     {v:'calc',n:'2.1 공판가 산출 (EP 상신)',t:'공장판매가 산출',
