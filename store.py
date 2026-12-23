@@ -16,10 +16,10 @@ KINDS = {
                            ('표준구분', 'std', 'text'), ('사용구분', 'used', 'text'), ('등록공장판매가', 'registered', 'float8'),
                            ('마스터변경일', 'changed_at', 'text'), ('재료비', 'material', 'float8'), ('노무비', 'labor', 'float8'),
                            ('단가없는자재', 'no_price', 'int'), ('원가있음', 'has_cost', 'int'), ('점검대상', 'audit', 'int'),
-                           ('원가기준', 'loaded_at', 'text'), ('제품구분', 'grp', 'text')], ['code']),
+                           ('원가기준', 'loaded_at', 'text'), ('제품구분', 'grp', 'text'), ('수출여부', 'is_export', 'text')], ['code']),
     'bom': ('fp_bom', [('단품코드', 'item_code', 'text'), ('색상', 'item_color', 'text'), ('자재코드', 'code', 'text'),
                        ('자재컬러', 'color', 'text'), ('자재명칭', 'name', 'text'), ('구분', 'kind', 'text'),
-                       ('소요량', 'qty', 'float8'), ('단가', 'price', 'float8'), ('금액', 'amount', 'float8')], ['item_code, item_color']),
+                       ('소요량', 'qty', 'float8'), ('단가', 'price', 'float8'), ('금액', 'amount', 'float8'), ('거래처', 'vendor', 'text')], ['item_code, item_color']),
     'mats': ('fp_mats', [('자재코드', 'code', 'text'), ('색상', 'color', 'text'), ('자재명', 'name', 'text'),
                          ('거래처', 'vendor', 'text'), ('단가', 'price', 'float8')], ['code']),
 }
@@ -66,7 +66,7 @@ def api_cost(q, need):
 
 def api_bom(q, need):
     code, color = need(q, 'code'), need(q, 'color')
-    got = rows("""SELECT code, coalesce(color, '') AS color, name, CASE WHEN kind='가공비' THEN 'labor' ELSE 'material' END AS kind, qty, price, amount
+    got = rows("""SELECT code, coalesce(color, '') AS color, name, CASE WHEN kind='가공비' THEN 'labor' ELSE 'material' END AS kind, qty, price, amount, vendor
         FROM fp_bom WHERE item_code=%s AND item_color=%s ORDER BY kind DESC, amount DESC NULLS LAST, code""", code, color)
     if not got and rows("SELECT 1 FROM fp_items WHERE code=%s AND color=%s AND has_cost=1", code, color):
         raise NoData('BOM이 없는 품목이에요. 올린 원가 자료에는 사용·개발 품목, 주문품의 기준품, 최근 5년 안에 단종된 주문품의 BOM만 들어 있어요')
@@ -96,7 +96,7 @@ def api_base(q, need):
 
 
 def api_audit(q, need):
-    return rows(f"""SELECT {HEAD}, changed_at AS "changedAt", has_cost AS "hasCost" FROM fp_items WHERE audit=1 ORDER BY code, color""")
+    return rows(f"""SELECT {HEAD}, changed_at AS "changedAt", is_export AS "export", has_cost AS "hasCost" FROM fp_items WHERE audit=1 ORDER BY code, color""")
 
 
 def info():

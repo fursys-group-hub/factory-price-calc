@@ -4,6 +4,7 @@
 두 가지로 돈다 (화면은 같다)
 - 이 PC: 데이터링크(FGDW)를 바로 조회. 계정은 환경변수 DW_USER · DW_PASSWORD, 없으면 DW_ENV_FILE(기본 .env.local)
 - 허브 배포본: 환경변수 DATABASE_URL(라인레코더와 같은 사내 DB)의 fp_ 표를 조회 (store.py). 원가는 이 PC가 올림
+- [현재 BOM 확인]만 ERP 실시간 조회 (livebom.py). 환경변수 KONG_BASE · DATA_API_KEY 필요
 
 명령 (이 PC)
   python server.py [포트]          화면 + 데이터링크 조회 (127.0.0.1)
@@ -15,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import livebom
+
 HERE = Path(__file__).resolve().parent
 COST = 'sidiz.DM_ERP_시디즈_제품자재비가공비조회_PCO0080_M01'
 MASTER = '[group].DM_ERP_사별단품마스터목록_TII0040_M01'
@@ -24,6 +27,7 @@ GRP = "CASE WHEN m.회사=N'시디즈' THEN m.제품구분 ELSE m.회사+N'·'+I
 # 같은 코드·색상이 여러 회사 마스터에 있으면 시디즈 줄을 먼저
 PICK = "ROW_NUMBER() OVER (PARTITION BY 단품코드, 단품색상 ORDER BY CASE WHEN 회사=N'시디즈' THEN 0 ELSE 1 END, 최종변경일시 DESC)"
 PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
+FACTOR = 'sidiz.DM_ERP_시디즈_FACTOR관리_PCO0010_M01'   # 수출여부: 1=수출, 그 밖(0·미등록)=내수
 PLANT = 'PSE'
 AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
 
@@ -131,10 +135,11 @@ def api_audit(q):
         rows = query(f"""WITH c AS (SELECT [단품(재공)코드] AS k, [단품(재공)컬러] AS col, {SUMS}
               FROM {COST} WHERE 사업장코드=? GROUP BY [단품(재공)코드], [단품(재공)컬러])
             SELECT m.단품코드 AS code, m.단품색상 AS color, m.단품명칭 AS name, m.표준구분 AS std, m.사용구분 AS used, m.제품구분 AS grp, m.공장판매가 AS registered,
-              m.최종변경일시 AS changedAt, c.material, c.labor, c.noPrice, c.loadedAt, CASE WHEN c.k IS NULL THEN 0 ELSE 1 END AS hasCost
+              m.최종변경일시 AS changedAt, f.수출여부 AS export, c.material, c.labor, c.noPrice, c.loadedAt, CASE WHEN c.k IS NULL THEN 0 ELSE 1 END AS hasCost
             FROM {MASTER} m LEFT JOIN c ON c.k=m.단품코드 AND c.col=m.단품색상
+              LEFT JOIN {FACTOR} f ON f.생산사업장코드=? AND f.단품코드=m.단품코드 AND f.색상=m.단품색상
             WHERE m.회사=N'시디즈' AND m.{KIND} AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택'
-            ORDER BY m.단품코드, m.단품색상""", PLANT)
+            ORDER BY m.단품코드, m.단품색상""", PLANT, PLANT)
         _audit.update(at=time.time(), rows=rows)
     return _audit['rows']
 
@@ -148,6 +153,12 @@ def need(q, k):
     if not v or len(v) > 40:
         raise BadInput(f'{k} 값을 확인해 주세요')
     return v
+
+
+def api_livebom(q, user):
+    """지금 ERP에 등록된 BOM (단가 없음)"""
+    e = {**settings(), **os.environ}
+    return livebom.flatten(livebom.fetch(e.get('KONG_BASE'), e.get('DATA_API_KEY'), need(q, 'code'), need(q, 'color'), user))
 
 
 import importlib.util
@@ -185,11 +196,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/api/info':
             return self.reply(200, {'mode': MODE, **({'data': store.info()} if MODE == 'db' else {})})
         fn = API.get(u.path)
-        if not fn:
+        live = u.path == '/api/livebom'
+        if not fn and not live:
             return self.send(404, b'{"error":"not found"}', 'application/json')
         q = {k: v[0].strip().upper() for k, v in parse_qs(u.query).items()}
         try:
-            status, out = 200, {'rows': fn(q, need) if MODE == 'db' else fn(q)}
+            status, out = 200, {'rows': api_livebom(q, self.headers.get('X-Auth-User-Id')) if live else fn(q, need) if MODE == 'db' else fn(q)}
         except Exception as e:
             status, out = fail(e)
         self.reply(status, out)
@@ -255,6 +267,9 @@ def export(folder):
         if k not in seen:
             seen.add(k); rows.append(r)
     items = rows
+    exp = {(r['c'], r['k']): r['v'] for r in query(f"SELECT 단품코드 AS c, 색상 AS k, 수출여부 AS v FROM {FACTOR} WHERE 생산사업장코드=?", PLANT)}
+    for r in items:
+        r['수출여부'] = exp.get((r['단품코드'], r['색상']))
     # BOM 줄: 사용·개발 품목 + 사용·개발 주문품의 기준품 (단종 품목 전체는 170만 줄이라 넣지 않음)
     keep = {r['단품코드'] for r in items if r['사용구분'] in ('사용', '개발')}
     bases = {base_guess(r['단품명칭']) for r in items if r['사용구분'] in ('사용', '개발') and '주문품' in (r['표준구분'] or '')}
@@ -267,14 +282,14 @@ def export(folder):
     for i in range(0, len(keep), 500):
         part = keep[i:i + 500]
         lines += query(f"""SELECT [단품(재공)코드] AS 단품코드, [단품(재공)컬러] AS 색상, 자재코드, 자재컬러, 자재명칭,
-              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액
+              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액, 주거래처 AS 거래처
             FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'제품' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
     # 재공 BOM: 위 BOM에 가공비로 들어 있는 재공(-R000)의 풀린 BOM. 주문품 비교에서 재공째 빼고 더할 때 쓴다
     wips = sorted({r['자재코드'] for r in lines if r['구분'] == '가공비'})
     for i in range(0, len(wips), 500):
         part = wips[i:i + 500]
         lines += query(f"""SELECT [단품(재공)코드] AS 단품코드, [단품(재공)컬러] AS 색상, 자재코드, 자재컬러, 자재명칭,
-              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액
+              CASE WHEN [자재비/가공비]=N'가공비' THEN N'가공비' ELSE N'자재비' END AS 구분, 소요량, [자재(가공)단가] AS 단가, [자재(가공)비] AS 금액, 주거래처 AS 거래처
             FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'재공' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
     mats = query(f"""SELECT 자재코드, 색상, 자재명, 거래처명 AS 거래처, 자재단가 AS 단가 FROM {PRICE}
         WHERE 사업장코드=? AND 거래구분=N'주거래' AND 상태=N'사용중' AND 확정구분 LIKE N'확정%' AND 통화='KRW'""", PLANT)
