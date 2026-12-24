@@ -14,7 +14,7 @@
 import csv, datetime as dt, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import livebom
 
@@ -189,8 +189,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_file(self, fid):
+        got = store.get_file(int(fid)) if fid.isdigit() else None
+        if not got:
+            return self.reply(404, {'error': '첨부 파일을 찾지 못했어요'})
+        name, body = got
+        ctype = store.file_type(name)
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        # PDF · 사진만 브라우저에서 바로 열고 나머지는 내려받는다
+        self.send_header('Content-Disposition', f"{'attachment' if ctype.endswith('octet-stream') else 'inline'}; filename*=UTF-8''{quote(name)}")
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == '/api/file' and MODE == 'db':
+            try:
+                return self.send_file(parse_qs(u.query).get('id', [''])[0])
+            except Exception as e:
+                return self.reply(*fail(e))
         if u.path in ('/', '/index.html'):
             return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if u.path == '/api/info':
@@ -211,15 +232,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/upload', '/api/quotes') or MODE != 'db':
+        if path not in ('/api/upload', '/api/quotes', '/api/file') or MODE != 'db':
             return self.send(404, b'{"error":"not found"}', 'application/json')
         try:
             n = int(self.headers.get('Content-Length') or 0)
             if n > 30_000_000:
                 raise BadInput('한 번에 보내는 양이 너무 커요')
-            body = json.loads(self.rfile.read(n) or b'{}')
-            # 저장한 사람: AI Playground SSO 프록시가 넣어 주는 사용자 (이 PC에서는 없음)
-            status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_quote(body, self.headers.get('X-Auth-User-Id')))
+            raw, user = self.rfile.read(n), self.headers.get('X-Auth-User-Id')   # 저장한 사람: AI Playground SSO 프록시가 넣어 주는 사용자 (이 PC에서는 없음)
+            if path == '/api/file':
+                return self.reply(200, store.save_file(parse_qs(urlparse(self.path).query).get('name', [''])[0], raw, user))
+            body = json.loads(raw or b'{}')
+            status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_quote(body, user))
         except ValueError as e:   # json 오류 포함
             status, out = 400, {'error': str(e)}
         except Exception as e:

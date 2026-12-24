@@ -158,7 +158,8 @@ QUOTE_COLS = [('reqNo', 'req_no'), ('reqId', 'req_id'), ('reqText', 'req_text'),
 LIST = """id, to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt", saved_by AS "savedBy",
     req_no AS "reqNo", req_id AS "reqId", req_text AS "reqText", kind, brand, after_code AS "afterCode", after_color AS "afterColor",
     base_code AS "baseCode", base_color AS "baseColor", price, export_price AS "exportPrice", domestic_price AS "domesticPrice",
-    quote, changes, (data->>'snapshot') IS NOT NULL AS "hasSnap" """
+    quote, changes, (data->>'snapshot') IS NOT NULL AS "hasSnap",
+    jsonb_array_length(coalesce(data->'files', '[]'::jsonb)) AS "nFiles" """
 
 
 def _quotes_table(cn):
@@ -166,6 +167,39 @@ def _quotes_table(cn):
         req_no text NOT NULL, req_text text, kind text, brand text, after_code text, after_color text, base_code text, base_color text,
         price float8, export_price float8, domestic_price float8, quote float8, changes text, data jsonb)""")
     cn.execute("ALTER TABLE fp_quotes ADD COLUMN IF NOT EXISTS req_id text")   # 한 의뢰번호에 ID 여러 개
+
+
+# 견적서 첨부: 파일은 fp_files, 기록에는 data.files = [{id, name, size}] 만 남긴다
+FILE_MAX = 10_000_000
+FILE_TYPES = {'pdf': 'application/pdf', 'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp',
+              **{x: 'application/octet-stream' for x in ('xlsx', 'xls', 'csv', 'docx', 'doc', 'hwp', 'hwpx', 'msg', 'eml', 'zip')}}
+
+
+def _files_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_files (id bigserial PRIMARY KEY, saved_at timestamptz NOT NULL DEFAULT now(), saved_by text,
+        name text NOT NULL, size int NOT NULL, body bytea NOT NULL)""")
+
+
+def file_type(name):
+    return FILE_TYPES.get(name.rsplit('.', 1)[-1].lower()) if '.' in name else None
+
+
+def save_file(name, body, user):
+    name = ''.join(c for c in name if c.isprintable() and c not in '/\\')[-150:].strip()
+    if not file_type(name):
+        raise ValueError('넣을 수 없는 파일 형식이에요 (PDF · 사진 · 엑셀 · 워드 · 한글 · 메일 · ZIP)')
+    if not body or len(body) > FILE_MAX:
+        raise ValueError('파일은 하나에 10MB까지 넣을 수 있어요')
+    with connect() as cn:
+        _files_table(cn)
+        new = cn.execute('INSERT INTO fp_files (saved_by, name, size, body) VALUES (%s, %s, %s, %s) RETURNING id', (user, name, len(body), body)).fetchone()[0]
+    return {'id': new, 'name': name, 'size': len(body)}
+
+
+def get_file(fid):
+    with connect() as cn:
+        _files_table(cn)
+        return cn.execute('SELECT name, body FROM fp_files WHERE id=%s', (fid,)).fetchone()
 
 
 def api_quotes(q, need):
@@ -192,12 +226,23 @@ def save_quote(body, user):
     if not str(body.get('reqNo') or '').strip():
         raise ValueError('의뢰번호를 넣어 주세요')
     vals = [body.get(k) for k, _ in QUOTE_COLS]
+    data, drop = body.get('data') or {}, [int(i) for i in body.get('dropFiles') or []]
     with connect() as cn:
         _quotes_table(cn)
+        _files_table(cn)
         # 같은 의뢰번호 + ID(- · 띄어쓰기 · 대소문자 무시)는 한 줄만: 이전 기록을 지우고 최신으로 남긴다
         gone = cn.execute("""DELETE FROM fp_quotes WHERE upper(regexp_replace(coalesce(req_no, ''), '[[:space:]-]', '', 'g')) = upper(regexp_replace(coalesce(%s, ''), '[[:space:]-]', '', 'g'))
-            AND upper(regexp_replace(coalesce(req_id, ''), '[[:space:]-]', '', 'g')) = upper(regexp_replace(coalesce(%s, ''), '[[:space:]-]', '', 'g'))""", [body.get('reqNo'), body.get('reqId')]).rowcount
+            AND upper(regexp_replace(coalesce(req_id, ''), '[[:space:]-]', '', 'g')) = upper(regexp_replace(coalesce(%s, ''), '[[:space:]-]', '', 'g'))
+            RETURNING data->'files'""", [body.get('reqNo'), body.get('reqId')]).fetchall()
+        # 이전 기록의 첨부는 화면에서 지운 것만 빼고 이어받는다 (새로 산정해 덮어써도 견적서가 사라지지 않게)
+        files = data.get('files') or []
+        for (old,) in gone:
+            files += [f for f in old or [] if f['id'] not in drop and f['id'] not in [x['id'] for x in files]]
+        data['files'] = files
         new = cn.execute(f"""INSERT INTO fp_quotes (saved_by, {', '.join(c for _, c in QUOTE_COLS)}, data)
             VALUES (%s, {', '.join(['%s'] * len(QUOTE_COLS))}, %s) RETURNING id""",
-                         [user] + vals + [Jsonb(body.get('data'))]).fetchone()[0]
-    return {'ok': True, 'id': new, 'replaced': gone}
+                         [user] + vals + [Jsonb(data)]).fetchone()[0]
+        if drop:   # 지운 첨부는 다른 기록이 쓰지 않을 때만 실제로 지운다
+            cn.execute("""DELETE FROM fp_files f WHERE id = ANY(%s) AND NOT EXISTS (SELECT 1 FROM fp_quotes q
+                WHERE q.data->'files' @> jsonb_build_array(jsonb_build_object('id', f.id)))""", (drop,))
+    return {'ok': True, 'id': new, 'replaced': len(gone), 'files': files}

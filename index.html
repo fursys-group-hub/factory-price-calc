@@ -181,6 +181,7 @@ td.l{text-align:left;max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .st.add{background:#E1F5EE;color:#085041}.st.del{background:#fcebeb;color:#a32d2c}.st.chg{background:#FAEEDA;color:#633806}
 .up{color:#a32d2c}.dn{color:#185FA5}
 tr.gone td{color:#aaa;text-decoration:line-through}tr.gone td:first-child,tr.gone td:last-child{text-decoration:none}
+.file{display:inline-block;margin-right:12px;font-size:13px}
 .x{font-size:11px;padding:3px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#777;cursor:pointer}
 .link{border:none;background:none;color:#0F6E56;cursor:pointer;font:inherit;font-size:12px;text-decoration:underline}
 
@@ -984,7 +985,7 @@ function saveCsv(list){
 }
 
 /* ── 주문품 비교 ── */
-let cmp={base:null,after:null,quote:'',only:true,req:{no:'',id:'',text:'',kind:'수출'}},hist={q:'',rows:null};
+let cmp={base:null,after:null,quote:'',only:true,files:[],drop:[],req:{no:'',id:'',text:'',kind:'수출'}},hist={q:'',rows:null};
 // 같은 자재가 여러 줄이면 합쳐서 비교한다
 function mergeLines(ls){
   const m=new Map();
@@ -1118,6 +1119,7 @@ function renderCmp(){
       <label title="시디즈 · 관계사 구분 없이 어느 품목이든 기준품으로 골라요. 요율은 위에서 고른 브랜드로 계산해요"><input type="checkbox" id="reqMix"${r.mix?' checked':''}> 복합 주문품</label></div>
     ${side('base','<span title="등록 공장판매가를 가져올 품목이에요">기준품</span>')}${side('after','<span title="공판가는 기준품 것을 쓰고, BOM만 다른 품목에서 가져올 때 넣어요">주문품 BOM</span>')}</div><div id="cmpOut"></div>`;
   $('reqNo').addEventListener('input',e=>{r.no=e.target.value.trim();});
+  $('reqNo').addEventListener('change',()=>{if(cmp.files.some(f=>f.id))say('fMsg','앞에서 저장한 의뢰의 견적서가 붙어 있어요. 이 의뢰 것이 아니면 빼 주세요',true);});
   $('reqId').addEventListener('input',e=>{r.id=e.target.value.trim();});
   $('reqText').addEventListener('input',e=>{r.text=e.target.value;});
   $('reqKind').addEventListener('change',e=>{r.kind=e.target.value;renderCmpResult();});
@@ -1162,18 +1164,52 @@ async function showSnap(id){
     $('snapFrame').srcdoc=h.data.snapshot;$('snapTtl').textContent=`${h.reqNo}${h.reqId?' / '+h.reqId:''} · ${h.savedAt} 저장본`;$('snapModal').classList.remove('hidden');
   }catch(e){say('histMsg',e.message,true);}
 }
+/* 견적서 첨부: 고르면 화면에만 두고 [점검 기록 저장] 때 올린다. f = {name,size,file} → 올린 뒤 {id,name,size} */
+const FILE_EXT=/\.(pdf|png|jpe?g|gif|webp|bmp|xlsx?|csv|docx?|hwpx?|msg|eml|zip)$/i,FILE_MAX=1e7;
+const fsize=n=>n<1e6?Math.max(1,Math.round(n/1024))+'KB':(n/1048576).toFixed(1)+'MB';
+const fileLink=f=>`<a href="/api/file?id=${+f.id}" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="note">${fsize(f.size)}</span>`;
+// 사진은 글자가 읽히는 선에서 가장 작게: 긴 변 1600px WebP. 줄여도 더 크면 원본 그대로
+async function shrink(file){
+  if(!/\.(png|jpe?g|webp|bmp)$/i.test(file.name))return file;
+  const im=await createImageBitmap(file),k=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement('canvas');
+  c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality='high';g.drawImage(im,0,0,c.width,c.height);
+  const b=await new Promise(r=>c.toBlob(r,'image/webp',.5));
+  if(!b||(b.size>=file.size&&!/\.bmp$/i.test(file.name)))return file;
+  return new File([b],file.name.replace(/\.\w+$/,b.type==='image/webp'?'.webp':'.png'),{type:b.type});
+}
+async function addFiles(list){
+  const bad=[];
+  for(const f0 of list){
+    if(!FILE_EXT.test(f0.name)){bad.push(`${f0.name}: 넣을 수 없는 형식`);continue;}
+    let f;try{f=await shrink(f0);}catch(e){bad.push(`${f0.name}: 사진을 읽지 못함`);continue;}
+    if(!f.size||f.size>FILE_MAX){bad.push(`${f0.name}: ${f.size?'10MB 초과':'빈 파일'}`);continue;}
+    cmp.files.push({name:f.name,size:f.size,file:f});
+  }
+  renderFiles();say('fMsg',bad.length?bad.join(' · '):'[점검 기록 저장]을 눌러야 저장돼요',!!bad.length);
+}
+function renderFiles(){
+  if(!$('fList'))return;
+  $('fList').innerHTML=cmp.files.map((f,i)=>`<span class="file">${f.id?fileLink(f):`${esc(f.name)} <span class="note">${fsize(f.size)} · 저장 전</span>`} <button class="x" data-fdel="${i}" aria-label="${esc(f.name)} 첨부 빼기">빼기</button></span>`).join('');
+  $('fList').querySelectorAll('[data-fdel]').forEach(b=>b.addEventListener('click',()=>{const f=cmp.files.splice(+b.dataset.fdel,1)[0];if(f.id)cmp.drop.push(f.id);
+    renderFiles();say('fMsg',f.id?'[점검 기록 저장]을 누르면 첨부에서 지워져요':'');}));
+}
 async function saveQuote(){
   if(!cmp.req.no)return say('saveMsg','위 [의뢰]에 의뢰번호를 넣어 주세요',true);
   const c=cmp.calc,quote=pn(cmp.quote.replace(/[^\d.,]/g,''))||null;
-  say('saveMsg','저장 중…');
+  say('saveMsg','저장 중…');$('saveQ').disabled=true;
   try{
+    const files=cmp.files;
+    for(const f of files)if(f.file){Object.assign(f,await jsonCall('/api/file?'+new URLSearchParams({name:f.name}),{method:'POST',body:f.file}));delete f.file;}
     const r=await jsonCall('/api/quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       reqNo:cmp.req.no,reqId:cmp.req.id||'',reqText:cmp.req.text,kind:cmp.req.kind,brand:actBrand().name+(cmp.req.mix?' · 복합':''),
       afterCode:cmp.after.code,afterColor:cmp.after.color,baseCode:cmp.base.code,baseColor:cmp.base.color,
-      price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,
-      data:{brand:actId,rates:{...cmpBrand(),domLabor:c.domLabor},result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after,snapshot:snapshotHtml(quote)}})});
+      price:c.price,exportPrice:c.exportPrice,domesticPrice:c.domesticPrice,quote,changes:c.changes,dropFiles:cmp.drop,
+      data:{files,brand:actId,rates:{...cmpBrand(),domLabor:c.domLabor},result:{exportPrice:c.exportPrice,domesticPrice:c.domesticPrice},req:cmp.req,quote:cmp.quote,base:cmp.base,after:cmp.after,snapshot:snapshotHtml(quote)}})});
+    cmp.files=r.files;cmp.drop=[];renderFiles();say('fMsg','');
     say('saveMsg',`저장했어요 · ${cmp.req.no}${cmp.req.id?' / ID번호 '+cmp.req.id:''}${r&&r.replaced?' (같은 의뢰번호 · ID의 이전 기록을 최신으로 바꿨어요)':''}`);hist.q='';if($('histQ'))$('histQ').value='';loadHist();
   }catch(e){say('saveMsg',e.message,true);}
+  if($('saveQ'))$('saveQ').disabled=false;
 }
 function renderHist(){
   $('viewHist').innerHTML=`<div class="panel"><div class="bar"><b>찾기</b><input id="histQ" placeholder="의뢰번호·의뢰내용·단품코드" value="${esc(hist.q)}" style="min-width:280px"><span class="note" id="histMsg"></span></div><div id="histOut"></div></div>`;
@@ -1186,11 +1222,13 @@ async function loadHist(){
     const rows=(await jsonCall('/api/quotes?'+new URLSearchParams({q:hist.q}))).rows;
     say('histMsg',rows.length?`${fmt(rows.length)}건${rows.length>=300?' (최근 300건)':''} · 같은 의뢰번호 · ID로 다시 저장하면 최신 것으로 바뀌어요`:hist.q?'찾은 기록이 없어요':'아직 저장한 기록이 없어요');
     $('histOut').innerHTML=rows.length?`<div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>보기</th><th>저장 시각</th><th>의뢰번호</th><th>ID번호</th><th>의뢰내용</th><th>구분</th><th>요율</th><th>기준품</th><th>주문품 단가</th><th>CU+ 견적</th><th>차이</th><th>바뀐 자재</th><th>저장한 사람</th></tr></thead><tbody>
-      ${rows.map(h=>`<tr><td>${h.hasSnap?`<button class="x" data-snap="${h.id}" title="저장한 순간의 단가 · 요율 · 계산 과정 (고칠 수 없는 사본)">저장본</button> `:''}<button class="x" data-open="${h.id}">열기</button></td><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td>${esc(h.reqId||'')}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
+      ${rows.map(h=>`<tr><td>${h.hasSnap?`<button class="x" data-snap="${h.id}" title="저장한 순간의 단가 · 요율 · 계산 과정 (고칠 수 없는 사본)">저장본</button> `:''}<button class="x" data-open="${h.id}">열기</button>${h.nFiles?`<br><button class="x" data-files="${h.id}">견적서 ${h.nFiles}</button>`:''}</td><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td>${esc(h.reqId||'')}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
         <td>${esc(h.baseCode)}-${esc(h.baseColor)}${h.afterCode&&(h.afterCode!==h.baseCode||h.afterColor!==h.baseColor)?`<br><span class="note">BOM ${esc(h.afterCode)}-${esc(h.afterColor)}</span>`:''}</td><td class="r">${h.price?fmt(h.price):'-'}</td><td class="r">${h.quote?fmt(h.quote):'-'}</td>
         <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td></tr>`).join('')}
       </tbody></table></div>`:'';
     $('histOut').querySelectorAll('[data-snap]').forEach(b=>b.addEventListener('click',()=>showSnap(b.dataset.snap)));
+    $('histOut').querySelectorAll('[data-files]').forEach(b=>b.addEventListener('click',async()=>{   // 누르면 그 자리에 파일 이름을 펼친다
+      try{const h=(await jsonCall('/api/quote?id='+b.dataset.files)).rows[0];b.outerHTML=h.data.files.map(fileLink).join('<br>');}catch(e){say('histMsg',e.message,true);}}));
     $('histOut').querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>openQuote(b.dataset.open)));
   }catch(e){say('histMsg',e.message,true);$('histOut').innerHTML='';}
 }
@@ -1198,7 +1236,7 @@ async function openQuote(id){
   try{
     const h=(await jsonCall('/api/quote?id='+id)).rows[0],d=h.data||{};
     if(d.brand&&brands.some(b=>b.id===d.brand)){actId=d.brand;renderBTabs();}
-    cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true,repl:null,live:null,
+    cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',files:d.files||[],drop:[],req:{...cmp.req,...d.req},only:true,repl:null,live:null,
       saved:{at:h.savedAt,brand:actId,rates:d.rates||null,exportPrice:h.exportPrice,domesticPrice:h.domesticPrice}};
     setView('cmp');renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (단가${d.rates?' · 요율은':'는'} 그때 기준)`);window.scrollTo(0,0);
   }catch(e){say('histMsg',e.message,true);}
@@ -1296,6 +1334,7 @@ function renderCmpResult(){
       <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div></div>
     <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button></div>
     <div class="bar"><b title="ERP에 코드가 없는 자재를 견적 단가로 넣어요">신규 자재</b><input id="nName" placeholder="자재 명칭" style="width:180px"><input id="nPrice" placeholder="견적 단가" style="width:90px"><input id="nQty" placeholder="수량" value="${cmp.repl?+cmp.repl.qty.toFixed(4):1}" style="width:60px"><button class="btn" id="nBtn">신규 추가</button><span class="note" id="mMsg"></span></div>
+    <div class="bar"><b title="신규 자재 견적서 등. 의뢰 기록에 함께 저장돼요">견적서 첨부</b><button class="btn" id="fBtn">파일 선택</button><input type="file" id="fPick" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.xlsx,.xls,.csv,.docx,.doc,.hwp,.hwpx,.msg,.eml,.zip"><span id="fList"></span><span class="note" id="fMsg"></span></div>
     <div class="bar"><label><input type="checkbox" id="onlyChg"${cmp.only?' checked':''}> 달라진 것만 (${d.filter(x=>x.st!=='같음').length} / ${d.length})</label><button class="btn" id="toCalc">산출표에 넣기</button></div>
     <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>변경</th><th>구분</th><th>자재코드</th><th>색상</th><th>자재명</th><th>기준 금액</th><th>수량</th><th>단가</th><th>수정 후 금액</th><th>차이</th><th></th></tr></thead><tbody>
     ${shown.map(x=>{const l=x.a||x.b;return`<tr class="${x.a?'':'gone'}"><td><span class="st ${ST[x.st]}">${x.st}</span></td><td>${l.kind==='labor'?'가공비':'자재비'}</td><td>${was(x,'code')}${esc(l.code)}</td>
@@ -1316,6 +1355,8 @@ function renderCmpResult(){
   $('cuQ').addEventListener('input',e=>{cmp.quote=e.target.value;showQuote();});
   $('onlyChg').addEventListener('change',e=>{cmp.only=e.target.checked;renderCmpResult();});
   $('saveQ').addEventListener('click',saveQuote);
+  renderFiles();$('fBtn').addEventListener('click',()=>$('fPick').click());
+  $('fPick').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';addFiles(l);});
   out.querySelectorAll('[data-live]').forEach(b=>b.addEventListener('click',()=>checkLive(b.dataset.live)));
   if($('liveApply'))$('liveApply').addEventListener('click',applyLive);
   if($('nowBtn'))$('nowBtn').addEventListener('click',()=>{cmp.saved=null;renderCmpResult();say('liveMsg','지금 브랜드 요율로 계산했어요 (자재 단가는 저장 당시 그대로)');});
@@ -1358,6 +1399,7 @@ const MENU=[
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
        '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
        'ERP에 없는 신규 자재는 [신규 자재]에 명칭 · 견적 단가 · 수량을 넣어요. 자재를 바꿀 때는 그 줄의 [교체]를 누르고 새 자재(코드 또는 신규 자재)를 넣으면 같은 수량으로 들어가고, 빠진 자재와 새 자재가 한 줄로 묶여 보여요. 따로 빼고 추가했다면 추가한 자재 아래 칸에서 어느 자재 대신인지 고르면 묶여요.',
+       '신규 자재 견적서는 [견적서 첨부]에서 골라요 (PDF · 사진 · 엑셀 등, 하나에 10MB까지, 여러 개 가능). [점검 기록 저장]을 눌러야 저장되고, 사진은 용량을 줄여서 저장돼요.',
        '[현재 BOM 확인]은 ERP에 지금 등록된 BOM을 불러와 다른 점을 보여 줘요. [모두 반영]을 누르면 기준품 · 주문품에 함께 들어가요 (단가는 하루 전 데이터링크 기준).',
        '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
     {v:'hist',n:'1.2 주문품 이력',t:'주문품 이력',
@@ -1366,6 +1408,7 @@ const MENU=[
      help:['맨 위 검색칸이나 아래 찾기 칸에 의뢰번호 · 의뢰내용 · 단품코드를 넣어요 (일부만 넣어도 돼요).',
        '[열기]를 누르면 그때 저장한 BOM · 단가 · 요율 · 견적으로 1.1 주문품 단가 산정 화면이 열려요. 지금 기준은 [현재 요율로 다시 계산], [현재 BOM 확인]으로 비교해요.',
        '[저장본]은 저장한 순간의 요율 · 계산 과정 · 자재별 단가를 그대로 남긴 사본이에요. 나중에 단가나 요율이 바뀌어도 변하지 않고, [인쇄 / PDF 저장]으로 뽑을 수 있어요.',
+       '[견적서 n]을 누르면 첨부한 견적서 파일이 나와요. 같은 의뢰로 다시 저장해도 직접 뺀 파일이 아니면 그대로 이어져요.',
        '같은 의뢰번호 + ID로 다시 저장하면 이전 기록을 최신 것으로 바꿔요 (- · 띄어쓰기는 무시). 한 의뢰번호에 ID가 여러 개면 ID별로 따로 남아요. 저장한 사람은 허브 로그인 사용자예요.']}]},
   {g:'2. 공장판매가',icon:'doc',items:[
     {v:'calc',n:'2.1 공판가 산출 (EP 상신)',t:'공장판매가 산출',
