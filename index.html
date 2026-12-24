@@ -1293,6 +1293,16 @@ function liveHtml(){
       <td>${x.t==='새로'?'-':x.t==='단가'?fmt(x.l.price)+'원':`${+x.l.qty.toFixed(4)}개`}</td><td>${x.t==='빠짐'?'-':x.t==='단가'?fmt(x.price)+'원':x.t==='수량'?`${+x.qty.toFixed(4)}개`:`${+x.l.qty.toFixed(4)}개 · ${x.noPrice?'<b style="color:#c0392b">단가 없음 — 반영 후 직접 넣어 주세요</b>':fmt(x.l.price)+'원'}`}</td></tr>`).join('')}</tbody></table></div>`;
 }
 const ST={'교체':'chg','추가':'add','삭제':'del','색상 변경':'chg','수량·단가':'chg','같음':''};
+// 결재 문서에 붙여넣는 멘트. from = 5%를 붙이기 전 기준품 단가(관계사 내수: 등록 공장판매가 · 그 밖: 지금 원가로 계산한 공장판매가)
+function sayText({from,to,mat,lab,rate,now}){
+  if(!from||!to)return '';
+  const m=Math.round(mat),l=Math.round(lab),what=m&&l?'자재비/가공비':l?'가공비':'자재비',why=`(${m||l?(m?'자재비':'가공비')+' 변동+':''}주문품 요율 ${rate}%)`;
+  if(now)return `현재 입고가 ${fmt(from)}원에서 ${fmt(to)}원${why}으로 견적 진행합니다.`;
+  return `${m||l?`${what} ${fmt(Math.round(mat+lab))}원 변동으로`:'자재비 변동 없이'}, 기준품 단가 ${fmt(from)}원에서 ${fmt(to)}원${why}으로 점검하였습니다.`;
+}
+async function copyText(el){
+  try{await navigator.clipboard.writeText(el.value);return true;}catch(e){el.select();return document.execCommand('copy');}   // 브라우저가 막으면 옛 방식으로
+}
 function renderCmpResult(){
   const out=$('cmpOut');
   if(!cmp.base||!cmp.after){out.innerHTML='<p class="note">기준품을 불러오면 그 BOM을 복사해요. 복사본에서 자재를 빼고 더해 주문품 단가를 계산해요.</p>';return;}
@@ -1319,6 +1329,7 @@ function renderCmpResult(){
     +row('합계','등록 공장판매가 + 자재비 변동'+(domLabor?' + 가공비 변동':''),reg,reg1,SUB)+row(`주문품 ${brand.order}%`,`합계 × ${brand.order}%`,reg*brand.order/100,reg1*brand.order/100)
     +row('내수 주문품 단가',`합계 + 주문품 ${brand.order}% → 100원 올림`,dom0,dom,isDom?PICK:SUB):'<tr><td colspan="5" class="l">기준품 등록 공장판매가가 없어 내수 단가를 낼 수 없어요</td></tr>'):'';
   cmp.stepsHtml=steps+domSteps;
+  const memo=sayText({from:isDom&&!sidiz?reg:bc.cp,to:pick,mat:matD,lab:isDom&&!sidiz?labD:at.labor-bt.labor,rate:brand.order,now:!isDom||cmp.base.used==='단종'});
   const sv=cmp.saved;
   const gone=d.filter(x=>!x.a||x.st==='교체').map(x=>x.b);
   // 교체 줄: 빠진 자재(위)와 새 자재(아래)를 한 줄로. 추가한 자재는 어느 자재 대신인지 고를 수 있다
@@ -1331,7 +1342,8 @@ function renderCmpResult(){
       ${steps}${domSteps}
     </tbody></table></div>
     <div class="panel" style="margin-top:12px"><div class="bar"><b>CU+ 견적</b><input id="cuQ" placeholder="견적 금액 붙여넣기" value="${esc(cmp.quote)}"><span class="note" id="cuMsg"></span>
-      <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div></div>
+      <button class="btn btn-p" id="saveQ" style="margin-left:auto">점검 기록 저장</button><span class="note" id="saveMsg"></span></div>
+      <div class="bar" style="margin-bottom:0"><b title="결재 문서에 그대로 붙여넣는 문장이에요. 여기서 고쳐서 복사해도 돼요">결재 멘트</b><input id="memo" aria-label="결재 멘트" value="${esc(memo)}" placeholder="기준품 등록 공장판매가가 없어 만들 수 없어요" style="flex:1;min-width:300px;width:auto"><button class="btn" id="memoBtn">복사</button><span class="note" id="memoMsg"></span></div></div>
     <div class="bar"><b>자재 추가</b><input id="mCode" placeholder="자재코드"><input id="mColor" placeholder="색상"><button class="btn" id="mBtn">추가</button></div>
     <div class="bar"><b title="ERP에 코드가 없는 자재를 견적 단가로 넣어요">신규 자재</b><input id="nName" placeholder="자재 명칭" style="width:180px"><input id="nPrice" placeholder="견적 단가" style="width:90px"><input id="nQty" placeholder="수량" value="${cmp.repl?+cmp.repl.qty.toFixed(4):1}" style="width:60px"><button class="btn" id="nBtn">신규 추가</button><span class="note" id="mMsg"></span></div>
     <div class="bar"><b title="신규 자재 견적서 등. 의뢰 기록에 함께 저장돼요">견적서 첨부</b><button class="btn" id="fBtn">파일 선택</button><input type="file" id="fPick" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.xlsx,.xls,.csv,.docx,.doc,.hwp,.hwpx,.msg,.eml,.zip"><span id="fList"></span><span class="note" id="fMsg"></span></div>
@@ -1355,6 +1367,7 @@ function renderCmpResult(){
   $('cuQ').addEventListener('input',e=>{cmp.quote=e.target.value;showQuote();});
   $('onlyChg').addEventListener('change',e=>{cmp.only=e.target.checked;renderCmpResult();});
   $('saveQ').addEventListener('click',saveQuote);
+  $('memoBtn').addEventListener('click',async()=>{const ok=$('memo').value&&await copyText($('memo'));say('memoMsg',ok?'복사했어요':'복사하지 못했어요. 문장을 골라 Ctrl+C로 복사해 주세요',!ok);});
   renderFiles();$('fBtn').addEventListener('click',()=>$('fPick').click());
   $('fPick').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';addFiles(l);});
   out.querySelectorAll('[data-live]').forEach(b=>b.addEventListener('click',()=>checkLive(b.dataset.live)));
@@ -1399,6 +1412,7 @@ const MENU=[
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
        '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
        'ERP에 없는 신규 자재는 [신규 자재]에 명칭 · 견적 단가 · 수량을 넣어요. 자재를 바꿀 때는 그 줄의 [교체]를 누르고 새 자재(코드 또는 신규 자재)를 넣으면 같은 수량으로 들어가고, 빠진 자재와 새 자재가 한 줄로 묶여 보여요. 따로 빼고 추가했다면 추가한 자재 아래 칸에서 어느 자재 대신인지 고르면 묶여요.',
+       '[결재 멘트]는 결재 문서에 붙여넣을 문장이에요. 내수와 수출 · 단종품의 문장이 달라요. 필요하면 칸에서 고친 뒤 [복사]를 눌러요.',
        '신규 자재 견적서는 [견적서 첨부]에서 골라요 (PDF · 사진 · 엑셀 등, 하나에 10MB까지, 여러 개 가능). [점검 기록 저장]을 눌러야 저장되고, 사진은 용량을 줄여서 저장돼요.',
        '[현재 BOM 확인]은 ERP에 지금 등록된 BOM을 불러와 다른 점을 보여 줘요. [모두 반영]을 누르면 기준품 · 주문품에 함께 들어가요 (단가는 하루 전 데이터링크 기준).',
        '[점검 기록 저장] → 1.2 주문품 이력이나 맨 위 검색칸에서 의뢰번호로 다시 찾을 수 있어요.']},
