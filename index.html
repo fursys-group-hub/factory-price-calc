@@ -1185,10 +1185,10 @@ async function loadHist(){
   try{
     const rows=(await jsonCall('/api/quotes?'+new URLSearchParams({q:hist.q}))).rows;
     say('histMsg',rows.length?`${fmt(rows.length)}건${rows.length>=300?' (최근 300건)':''} · 같은 의뢰번호 · ID로 다시 저장하면 최신 것으로 바뀌어요`:hist.q?'찾은 기록이 없어요':'아직 저장한 기록이 없어요');
-    $('histOut').innerHTML=rows.length?`<div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>저장 시각</th><th>의뢰번호</th><th>ID번호</th><th>의뢰내용</th><th>구분</th><th>요율</th><th>기준품</th><th>주문품 단가</th><th>CU+ 견적</th><th>차이</th><th>바뀐 자재</th><th>저장한 사람</th><th></th></tr></thead><tbody>
-      ${rows.map(h=>`<tr><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td>${esc(h.reqId||'')}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
+    $('histOut').innerHTML=rows.length?`<div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>보기</th><th>저장 시각</th><th>의뢰번호</th><th>ID번호</th><th>의뢰내용</th><th>구분</th><th>요율</th><th>기준품</th><th>주문품 단가</th><th>CU+ 견적</th><th>차이</th><th>바뀐 자재</th><th>저장한 사람</th></tr></thead><tbody>
+      ${rows.map(h=>`<tr><td>${h.hasSnap?`<button class="x" data-snap="${h.id}" title="저장한 순간의 단가 · 요율 · 계산 과정 (고칠 수 없는 사본)">저장본</button> `:''}<button class="x" data-open="${h.id}">열기</button></td><td>${esc(h.savedAt)}</td><td>${esc(h.reqNo)}</td><td>${esc(h.reqId||'')}</td><td class="l" title="${esc(h.reqText||'')}">${esc(h.reqText||'')}</td><td>${esc(h.kind||'')}</td><td>${esc(h.brand||'')}</td>
         <td>${esc(h.baseCode)}-${esc(h.baseColor)}${h.afterCode&&(h.afterCode!==h.baseCode||h.afterColor!==h.baseColor)?`<br><span class="note">BOM ${esc(h.afterCode)}-${esc(h.afterColor)}</span>`:''}</td><td class="r">${h.price?fmt(h.price):'-'}</td><td class="r">${h.quote?fmt(h.quote):'-'}</td>
-        <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td><td>${h.hasSnap?`<button class="x" data-snap="${h.id}" title="저장한 순간의 단가 · 요율 · 계산 과정 (고칠 수 없는 사본)">저장본</button> `:''}<button class="x" data-open="${h.id}">열기</button></td></tr>`).join('')}
+        <td class="r">${h.price&&h.quote?signed(h.quote-h.price):'-'}</td><td class="l" title="${esc(h.changes||'')}">${esc(h.changes||'')}</td><td>${esc(h.savedBy||'')}</td></tr>`).join('')}
       </tbody></table></div>`:'';
     $('histOut').querySelectorAll('[data-snap]').forEach(b=>b.addEventListener('click',()=>showSnap(b.dataset.snap)));
     $('histOut').querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>openQuote(b.dataset.open)));
@@ -1200,7 +1200,7 @@ async function openQuote(id){
     if(d.brand&&brands.some(b=>b.id===d.brand)){actId=d.brand;renderBTabs();}
     cmp={...cmp,base:d.base,after:d.after,quote:d.quote||'',req:{...cmp.req,...d.req},only:true,repl:null,live:null,
       saved:{at:h.savedAt,brand:actId,rates:d.rates||null,exportPrice:h.exportPrice,domesticPrice:h.domesticPrice}};
-    setView('cmp');renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (단가${d.rates?' · 요율':''}는 그때 기준)`);window.scrollTo(0,0);
+    setView('cmp');renderCmp();say('baseMsg',`${h.savedAt}에 저장한 기록을 열었어요 (단가${d.rates?' · 요율은':'는'} 그때 기준)`);window.scrollTo(0,0);
   }catch(e){say('histMsg',e.message,true);}
 }
 // 저장한 기록을 열면 그때 요율로 계산한다. 브랜드를 바꾸면 그 브랜드의 지금 요율
