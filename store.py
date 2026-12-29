@@ -4,7 +4,7 @@
 데이터링크는 이 PC에서만 열리므로, 이 PC가 뽑은 원가(server.py export 와 같은 칸)를 올려 두고 모두가 같이 본다.
 조회 결과 모양은 server.py 의 데이터링크 조회(api_*)와 같다 → 화면은 어느 쪽이든 그대로.
 """
-import os
+import base64, json, os, zlib
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -22,8 +22,19 @@ KINDS = {
                        ('소요량', 'qty', 'float8'), ('단가', 'price', 'float8'), ('금액', 'amount', 'float8'), ('거래처', 'vendor', 'text')], ['item_code, item_color']),
     'mats': ('fp_mats', [('자재코드', 'code', 'text'), ('색상', 'color', 'text'), ('자재명', 'name', 'text'),
                          ('거래처', 'vendor', 'text'), ('단가', 'price', 'float8')], ['code']),
+    # 오래된 단종품 · 나머지 재공의 BOM: 줄로 풀면 170만 줄이라 코드마다 한 줄로 압축해 둔다 (pack/unpack)
+    'old': ('fp_bom_old', [('단품코드', 'item_code', 'text'), ('내용', 'body', 'text')], ['item_code']),
 }
-KIND_NAME = {'items': '품목', 'bom': 'BOM', 'mats': '자재단가'}
+KIND_NAME = {'items': '품목', 'bom': 'BOM', 'mats': '자재단가', 'old': '보관 BOM'}
+LINE = ('itemColor', 'code', 'color', 'name', 'kind', 'qty', 'price', 'amount', 'vendor')
+
+
+def pack(lines):
+    return base64.b64encode(zlib.compress(json.dumps(lines, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 9)).decode()
+
+
+def unpack(body):
+    return [dict(zip(LINE, r)) for r in json.loads(zlib.decompress(base64.b64decode(body)))]
 
 
 class NoData(Exception):
@@ -68,16 +79,24 @@ def api_bom(q, need):
     code, color = need(q, 'code'), need(q, 'color')
     got = rows("""SELECT code, coalesce(color, '') AS color, name, CASE WHEN kind='가공비' THEN 'labor' ELSE 'material' END AS kind, qty, price, amount, vendor
         FROM fp_bom WHERE item_code=%s AND item_color=%s ORDER BY kind DESC, amount DESC NULLS LAST, code""", code, color)
+    if not got:
+        got = [r for o in rows("SELECT body FROM fp_bom_old WHERE item_code=%s", code) for r in unpack(o['body']) if r.pop('itemColor') == color]
     if not got and rows("SELECT 1 FROM fp_items WHERE code=%s AND color=%s AND has_cost=1", code, color):
-        raise NoData('BOM이 없는 품목이에요. 올린 원가 자료에는 사용·개발 품목, 주문품의 기준품, 최근 5년 안에 단종된 주문품의 BOM만 들어 있어요')
+        raise NoData('BOM이 없는 품목이에요. 원가 자료에 BOM이 등록되어 있지 않아요')
     return got
 
 
 def api_material(q, need):
     code = need(q, 'code')
-    return rows("SELECT code, color, name, vendor, price FROM fp_mats WHERE code IN (%s, %s) ORDER BY color", code, code + '-R000') + \
+    got = rows("SELECT code, color, name, vendor, price FROM fp_mats WHERE code IN (%s, %s) ORDER BY color", code, code + '-R000') + \
         rows("""SELECT code, color, max(name) AS name, '원가 BOM 가공비' AS vendor, price, 'labor' AS kind FROM fp_bom
             WHERE code IN (%s, %s) AND kind='가공비' GROUP BY code, color, price ORDER BY color, count(*) DESC""", code, code + '-R000')   # 같은 코드에 구매 자재(XX)와 도장 등 재공(WW)이 함께 있을 수 있어 둘 다 준다
+    # 단종품이나 다른 재공 안에서만 쓰는 재공: 재공 BOM의 자기 가공비 줄
+    seen = {r['color'] for r in got if r.get('kind') == 'labor'}
+    for o in rows("SELECT item_code, body FROM fp_bom_old WHERE item_code IN (%s, %s)", code, code + '-R000'):
+        got += [{**{k: r[k] for k in ('code', 'color', 'name', 'price', 'kind')}, 'vendor': '원가 BOM 가공비'} for r in unpack(o['body'])
+                if r['kind'] == 'labor' and (r['code'], r['color']) == (o['item_code'], r['itemColor']) and r['color'] not in seen]
+    return got
 
 
 def api_items(q, need):

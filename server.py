@@ -8,7 +8,7 @@
 
 명령 (이 PC)
   python server.py [포트]          화면 + 데이터링크 조회 (127.0.0.1)
-  python server.py export [폴더]   원가 파일 3개(CSV)를 만든다 (기본 다운로드 폴더)
+  python server.py export [폴더]   원가 파일 4개(CSV)를 만든다 (기본 다운로드 폴더)
   python server.py push            원가를 뽑아 허브 앱에 바로 올린다. .env.local 의 FP_HUB_SESSION(이 앱에 로그인한 쿠키 __hub_session) 필요
 """
 import csv, datetime as dt, json, os, sys, time
@@ -44,14 +44,29 @@ def settings():
     return e
 
 
-def query(sql, *args):
+def connect():
     e = settings()
     if not e.get('DW_USER') or not e.get('DW_PASSWORD'):
         raise RuntimeError('데이터링크 계정(DW_USER, DW_PASSWORD)이 설정되지 않았어요')
     import pyodbc   # 이 PC 전용. 허브 배포본에는 없다
-    cn = pyodbc.connect(
+    return pyodbc.connect(
         f"DRIVER={{{e.get('DW_DRIVER', 'SQL Server')}}};SERVER={e.get('DW_HOST', '192.9.201.23')},{e.get('DW_PORT', '1672')};"
         f"DATABASE={e.get('DW_DB', 'fgdw')};UID={e['DW_USER']};PWD={e['DW_PASSWORD']}", timeout=20)
+
+
+def stream(sql, *args):
+    cn = connect()
+    try:
+        cur = cn.cursor()
+        cur.execute(sql, *args)
+        while part := cur.fetchmany(5000):
+            yield from part
+    finally:
+        cn.close()
+
+
+def query(sql, *args):
+    cn = connect()
     try:
         cur = cn.cursor()
         cur.execute(sql, *args)
@@ -268,8 +283,25 @@ def base_guess(name):
     return (name or '').split('-')[0].split('(')[0].strip().upper()
 
 
+def old_boms(have):
+    """위 BOM에 없는 나머지 전부(오래된 단종품 · 재공 안에서만 쓰는 재공, 약 170만 줄): 코드마다 한 줄로 압축. 메모리를 아끼려고 흘려 읽는다"""
+    from itertools import groupby
+    import store
+    num = lambda v: None if v is None else round(float(v), 4)
+    got = stream(f"""SELECT [단품(재공)코드], [단품(재공)컬러], 자재코드, ISNULL(자재컬러, N''), 자재명칭,
+          CASE WHEN [자재비/가공비]=N'가공비' THEN 'labor' ELSE 'material' END, 소요량, [자재(가공)단가], [자재(가공)비], 주거래처
+        FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공] IN (N'제품', N'재공')
+        ORDER BY [단품(재공)코드], [단품(재공)컬러], 6 DESC, [자재(가공)비] DESC, 자재코드""", PLANT)
+    out = []
+    for c, g in groupby(got, key=lambda r: r[0]):
+        ls = [[r[1], *r[2:6], num(r[6]), num(r[7]), num(r[8]), r[9]] for r in g if (r[0], r[1]) not in have]
+        if ls:
+            out.append({'단품코드': c, '내용': store.pack(ls)})
+    return out
+
+
 def export(folder):
-    """허브 앱에 올릴 원가 파일 3개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
+    """허브 앱에 올릴 원가 파일 4개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
     t = time.time()
     day = dt.date.today().strftime('%Y%m%d')
     flag = f"CASE WHEN m.회사=N'시디즈' AND m.{KIND} AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
@@ -317,7 +349,7 @@ def export(folder):
     mats = query(f"""SELECT 자재코드, 색상, 자재명, 거래처명 AS 거래처, 자재단가 AS 단가 FROM {PRICE}
         WHERE 사업장코드=? AND 거래구분=N'주거래' AND 상태=N'사용중' AND 확정구분 LIKE N'확정%' AND 통화='KRW'""", PLANT)
     out = Path(folder)
-    for kind, data in (('품목', items), ('BOM', lines), ('자재단가', mats)):
+    for kind, data in (('품목', items), ('BOM', lines), ('자재단가', mats), ('보관BOM', old_boms({(r['단품코드'], r['색상']) for r in lines}))):
         path = out / f'공장판매가_원가_{kind}_{day}.csv'
         with open(path, 'w', encoding='utf-8-sig', newline='') as f:
             w = csv.writer(f)
@@ -366,7 +398,7 @@ def push():
     call = call or hub_call
     with tempfile.TemporaryDirectory() as tmp:
         day = export(tmp)
-        for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
+        for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('old', '보관BOM'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
             with open(Path(tmp) / f'공장판매가_원가_{name}_{day}.csv', encoding='utf-8-sig', newline='') as f:
                 rd = csv.reader(f)
                 head = next(rd)

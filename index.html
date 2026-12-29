@@ -1024,7 +1024,7 @@ async function loadBase(){
     if(!heads.length)return say('baseMsg','평택 원가가 없는 품목이에요',true);
     if(heads.length>1)return say('baseMsg',`색상을 골라 주세요: ${heads.slice(0,20).map(h=>h.color).join(', ')}${heads.length>20?` 외 ${heads.length-20}개`:''}`,true);
     const h=heads[0],lines=mergeLines(await api('bom',{code:h.code,color:h.color}));
-    if(!lines.length)return say('baseMsg',h.used==='단종'?`${h.code}-${h.color}는 BOM을 넣지 않은 단종 품목이에요. 단종 주문품은 최근 5년 안에 단종된 것만 BOM이 있어요`:'원가 BOM이 없는 품목이에요',true);
+    if(!lines.length)return say('baseMsg','원가 BOM이 없는 품목이에요',true);
     cmp.base={...h,lines};cmp.repl=null;cmp.saved=null;cmp.live=null;
     cmp.after={...cmp.base,registered:null,draft:true,lines:lines.map(l=>({...l}))};
     cmp.only=false;   // 처음엔 다 같으니 전체 줄을 보여 줘야 뺄 자재를 고를 수 있다
@@ -1067,7 +1067,7 @@ async function addMaterial(){
     const q=cmp.repl&&kind!=='labor'?cmp.repl.qty:1;cmp.after.lines.push({...h,kind,qty:q,amount:h.price*q,key,...(cmp.repl&&kind!=='labor'?{from:cmp.repl.key}:{})});cmp.repl=null;
     cmp.after.edited=true;renderCmpResult();
     const many=new Set(hit.map(x=>x.price)).size>1;
-    say('mMsg',`${h.name||h.code} ${kind==='labor'?'가공비로 ':''}추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
+    say('mMsg',`${h.name||h.code} ${kind==='labor'?'가공비로 ':''}추가 · 단가 ${fmt(h.price)}원 (${h.vendor})${kind==='labor'?' · 재공 BOM이 없어 자재비 없이 가공비만 넣었어요':''}${many?' · 단가가 여러 개라 확인이 필요해요':''}`,many);
   }catch(e){say('mMsg',e.message,true);}
 }
 // ERP에 없는 신규 자재: 명칭 · 견적 단가 · 수량으로 넣는다 (코드는 '신규')
@@ -1094,8 +1094,10 @@ async function applyWip(code,color,k){
     else miss.push(w.code);
   });
   cmp.after.edited=true;renderCmpResult();
+  // 넣은 자재가 기준품과 똑같아지면 '같음'으로 아래에 내려가(또는 숨어) 안 들어온 것처럼 보인다 → 알려 준다
+  const same=k>0?ws.filter(w=>w.kind==='material'&&cmp.base.lines.some(b=>b.key===w.key&&Math.abs(b.amount-cmp.after.lines.find(l=>l.key===w.key).amount)<0.5)):[];
   const nm=ws.filter(w=>w.kind==='material').length,nl=ws.length-nm,sum=ws.reduce((s,w)=>s+w.amount,0)*Math.abs(k);
-  return `${code}-${color} 재공 ${k>0?'추가':'빼기'}${Math.abs(k)!==1?` ×${+Math.abs(k).toFixed(3)}`:''}: 자재 ${nm}개 · 가공비 ${nl}개 · ${k>0?'+':'−'}${fmt(Math.round(sum))}원${miss.length?` · BOM에 없던 줄 ${miss.length}개(${miss.join(', ')})는 건너뜀`:''}`;
+  return `${code}-${color} 재공 ${k>0?'추가':'빼기'}${Math.abs(k)!==1?` ×${+Math.abs(k).toFixed(3)}`:''}: 자재 ${nm}개 · 가공비 ${nl}개 · ${k>0?'+':'−'}${fmt(Math.round(sum))}원${miss.length?` · BOM에 없던 줄 ${miss.length}개(${miss.join(', ')})는 건너뜀`:''}${same.length?` · 이 중 ${same.map(w=>`${w.code} ${w.color}`).join(', ')}는 기준품과 같아서 아래 표에 [같음]으로 있어요${cmp.only?' ([달라진 것만]을 끄면 보여요)':''}`:''}`;
 }
 // 단품코드 앞글자로 목록 (코드·색상·명칭). 고르면 pick, 목록 없이 Enter면 enter
 function acItems(inp,box,pick,enter,any){   // any = 브랜드 구분 없이 모두
@@ -1409,7 +1411,7 @@ const MENU=[
      tip:'기준품을 불러와 BOM을 빼고 더하면 수출·내수 주문품 단가가 바로 나와요. 의뢰번호를 넣고 [점검 기록 저장]을 누르면 이력으로 남아요.',
      help:['위에서 요율 브랜드(시디즈 / 관계사)를 고르고 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요. 기준품은 시디즈 = 시디즈제품, 관계사 = 사무의자 · 일룸의자제품에서 골라요. 다른 구분의 품목을 기준품으로 쓸 때(예: 퍼시스 품목을 시디즈에서 주문품으로 진행)는 [복합 주문품]에 체크해요 — 기준품은 구분 없이, 요율은 고른 브랜드로 계산해요.',
        '기준품 칸에 단품코드 앞 몇 글자만 치면 아래에 코드 · 색상 목록이 나와요. 골라서 누르면(↑↓ · Enter도 돼요) 기준품 BOM이 그대로 복사돼요.',
-       '공판가와 BOM을 다른 품목에서 가져올 때(관계사 내수): 기준품에 공판가를 쓸 코드를 먼저 불러오고, [주문품 BOM]에 원하는 BOM의 코드를 불러와요. 내수 단가 = (기준품 등록 공장판매가 + 두 BOM의 자재비 · 가공비 차액) × 1.05로 계산돼요.',
+       '공판가와 BOM을 다른 품목에서 가져올 때(관계사 내수): 기준품에 공판가를 쓸 코드를 먼저 불러오고, [주문품 BOM]에 원하는 BOM의 코드를 불러와요 (오래된 단종품도 돼요). 내수 단가 = (기준품 등록 공장판매가 + 두 BOM의 자재비 · 가공비 차액) × 1.05로 계산돼요.',
        '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
        '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
