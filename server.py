@@ -96,11 +96,11 @@ def api_material(q):
     """자재코드의 현재 주거래처 단가 (색상별)"""
     return query(f"""SELECT 자재코드 AS code, 색상 AS color, 자재명 AS name, 거래처명 AS vendor, 자재단가 AS price
         FROM {PRICE} WHERE 사업장코드=? AND 자재코드 IN (?, ?) AND 거래구분=N'주거래' AND 상태=N'사용중'
-          AND 확정구분 LIKE N'확정%' AND 통화='KRW' ORDER BY 색상""", PLANT, need(q, 'code'), q['code'] + '-R000') or api_labor(q)
+          AND 확정구분 LIKE N'확정%' AND 통화='KRW' ORDER BY 색상""", PLANT, need(q, 'code'), q['code'] + '-R000') + api_labor(q)
 
 
 def api_labor(q):
-    """구매 단가가 없으면 가공비 코드로 본다: 원가 BOM에서 그 코드의 가공단가 (가장 많이 쓰인 값)"""
+    """재공(가공비) 코드: 원가 BOM에서 그 코드의 가공단가 (가장 많이 쓰인 값). 구매 자재와 코드가 같고 색상만 다를 수 있다"""
     return query(f"""SELECT 자재코드 AS code, 자재컬러 AS color, MAX(자재명칭) AS name, N'원가 BOM 가공비' AS vendor, [자재(가공)단가] AS price, 'labor' AS kind
         FROM {COST} WHERE 사업장코드=? AND 자재코드 IN (?, ?) AND [자재비/가공비]=N'가공비'
         GROUP BY 자재코드, 자재컬러, [자재(가공)단가] ORDER BY 자재컬러, COUNT(*) DESC""", PLANT, q['code'], q['code'] + '-R000')

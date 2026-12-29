@@ -1056,8 +1056,10 @@ async function addMaterial(){
   if(!code)return say('mMsg','자재코드를 넣어 주세요',true);
   say('mMsg','단가 조회 중…');
   try{
-    const got=await api('material',{code}),cs=[...new Set(got.map(g=>g.color))];
-    const hit=color?got.filter(g=>g.color===color):cs.length===1?got:[];
+    const all=await api('material',{code}),buy=all.filter(g=>g.kind!=='labor'),same=all.filter(g=>g.color===color);
+    // 색상을 비우면 구매 자재에서 찾고(없으면 재공), 넣으면 구매 자재 · 재공 모두에서 찾는다
+    const got=color||!buy.length?all:buy,cs=[...new Set(got.map(g=>g.color))];
+    const hit=color?same.filter(g=>g.kind===same[0].kind):cs.length===1?got:[];
     if(!hit.length)return say('mMsg',got.length?`색상을 골라 주세요: ${cs.slice(0,25).join(', ')}${cs.length>25?` 외 ${cs.length-25}개`:''}`:'주거래처 확정 단가도, 원가 BOM의 가공비도 없는 코드예요. 코드를 확인해 주세요',true);
     const h=hit[0],kind=h.kind||'material',key=`${kind}|${h.code}|${h.color}`;
     if(kind==='labor'){const r=await applyWip(h.code,h.color,1);if(r)return say('mMsg',r);}
