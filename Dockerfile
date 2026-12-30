@@ -3,7 +3,7 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-RUN pip install --no-cache-dir "psycopg[binary,pool]==3.3.*"
+RUN pip install --no-cache-dir "psycopg[binary,pool]==3.3.*" "xlrd==2.0.2"
 COPY index.html server.py store.py livebom.py ./
 
 ENV HOST=0.0.0.0 PORT=80 PYTHONUNBUFFERED=1

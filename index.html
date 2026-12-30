@@ -1422,12 +1422,12 @@ function judge(r){
   c.price=no.length?{s:'bad',t:no.join(' · ')+' 없음'}:{s:'ok',t:'입력됨'};
   c.bom=!r.nBom?{s:'bad',t:'BOM 없음'}:r.bad.length?{s:'bad',t:`1원 · 계정대체 ${r.bad.length}개`}:{s:'ok',t:'이상 없음'};
   c.appr=!no.length?{s:'ok',t:'단가 반영됨'}:r.sentOn?{s:'chk',t:`승인 대기 (상신 ${r.sentOn.slice(5)})`}:{s:'bad',t:'상신 전'};   // 단가 문서: 상신은 수기 체크, 승인은 시디즈행 단가가 들어왔는지로 안다
-  c.fix=r.bomOk?{s:'ok',t:'확인함'}:{s:'chk',t:'미확인'};
+  c.fix=r.bomRed?{s:'bad',t:'미확정'}:r.bomRed===false?{s:'ok',t:'확정'}:{s:'chk',t:r.planAt?'파일에 없음':'파일 필요'};   // 일반 생산관리창 엑셀의 붉은색 = 미확정
   // 완료를 누를 때의 값. 뒤에 하나라도 바뀌면 완료가 풀려 보인다
-  const sig=JSON.stringify([r.used,r.remark||'',r.factor,r.export||'',r.nBom,r.owner||'',diff.map(d=>[d.corp,d.l,d.w]),r.corps.filter(x=>need.includes(x.corp)).map(x=>[x.corp,x.grp,...WF.map(([k])=>x[k]||''),...PF.map(([k])=>x[k]||0)]),r.bad.map(l=>[l.code,l.color,l.price,l.vendor||''])]);
-  const bad=['exp','wh','price','bom'].filter(k=>c[k].s==='bad').length,changed=r.done&&r.sig!==sig;
-  // 볼 것: 자동 점검 4가지 중 하나라도 이상 · 확인 필요. BOM 구성확정(수기)은 넣지 않는다 — 넣으면 모든 품목이 남는다
-  return{c,bad,sig,changed,done:r.done&&!changed,open:['exp','wh','price','bom'].some(k=>c[k].s!=='ok')};
+  const sig=JSON.stringify([r.used,r.remark||'',r.factor,r.export||'',r.nBom,r.owner||'',diff.map(d=>[d.corp,d.l,d.w]),r.corps.filter(x=>need.includes(x.corp)).map(x=>[x.corp,x.grp,...WF.map(([k])=>x[k]||''),...PF.map(([k])=>x[k]||0)]),r.bad.map(l=>[l.code,l.color,l.price,l.vendor||'']),...(r.bomRed?['BOM 미확정']:[])]);
+  const bad=['exp','wh','price','bom','fix'].filter(k=>c[k].s==='bad').length,changed=r.done&&r.sig!==sig;
+  // 볼 것: 하나라도 이상 · 확인 필요. BOM 구성확정은 미확정(붉은색)일 때만 — 파일이 없다고 모든 품목이 남지 않게
+  return{c,bad,sig,changed,done:r.done&&!changed,open:c.fix.s==='bad'||['exp','wh','price','bom'].some(k=>c[k].s!=='ok')};
 }
 async function loadOrd(){
   $('viewOrd').innerHTML='<p class="note" id="ordMsg">주문품을 조회하는 중…</p>';
@@ -1449,11 +1449,12 @@ function renderOrd(){
   const st={open:x=>x.j.open&&!x.j.done,todo:x=>!x.j.done,bad:x=>x.j.bad&&!x.j.done,wait:x=>x.r.sentOn&&x.j.c.price.s==='bad',done:x=>x.j.done};
   const list=all.filter(x=>(!of.st||st[of.st](x))&&(!q||norm([x.r.code,x.r.color,x.r.name,x.r.remark].join(' ')).includes(q)))
     .sort((a,b)=>a.j.done-b.j.done||b.j.bad-a.j.bad||(b.r.outQty||0)-(a.r.outQty||0));
-  const n=k=>all.filter(x=>x.j.c[k].s==='bad').length,max=300;
+  const n=k=>all.filter(x=>x.j.c[k].s==='bad').length,max=300,planAt=(ords[0]||{}).planAt;
   $('viewOrd').innerHTML=`<div class="panel"><div class="bar"><select id="orScope" aria-label="범위"><option value="order">수주된 것만 (출고예정 있음)</option><option value="all">사용 · 개발 코드 전체</option></select>
       <select id="orSt" aria-label="상태"><option value="open">점검 전 · 확인할 것만</option><option value="bad">점검 전 · 고칠 것만</option><option value="todo">점검 전 · 이상 없는 것 포함</option><option value="wait">단가 문서 승인 대기</option><option value="done">점검 완료</option><option value="">전체 (점검 전 + 완료)</option></select>
       <input id="orQ" placeholder="단품코드 · 명칭 · 비고" value="${esc(of.q)}" style="min-width:230px"><button class="btn" id="orCsv">CSV 저장</button><span class="note" id="ordMsg"></span></div>
-    <div class="bar"><span class="note">${fmt(all.length)}개 중 이상 없음 ${all.filter(x=>!x.j.open).length} · 고칠 것 있음 <b class="up" style="min-width:0">${all.filter(st.bad).length}</b> · 승인 대기 ${all.filter(st.wait).length} · 점검 완료 ${all.filter(st.done).length} — 수출 여부 ${n('exp')} · 창고 ${n('wh')} · 시디즈행 단가 ${n('price')} · BOM 단가 ${n('bom')}</span></div></div>
+    <div class="bar"><span class="note">${fmt(all.length)}개 중 이상 없음 ${all.filter(x=>!x.j.open).length} · 고칠 것 있음 <b class="up" style="min-width:0">${all.filter(st.bad).length}</b> · 승인 대기 ${all.filter(st.wait).length} · 점검 완료 ${all.filter(st.done).length} — 수출 여부 ${n('exp')} · 창고 ${n('wh')} · 시디즈행 단가 ${n('price')} · BOM 단가 ${n('bom')} · BOM 미확정 ${n('fix')}</span></div>
+    ${mode==='db'?`<div class="bar"><label class="btn" style="cursor:pointer">생산관리창 엑셀 올리기<input type="file" id="orPlan" accept=".xls" style="display:none"></label><span class="note" id="orPlanMsg">${planAt?`BOM 구성확정 기준: ${esc(planAt)}에 내려받은 파일${planAt.slice(0,10)<new Date().toLocaleDateString('sv')?' — <b class="up" style="min-width:0">오늘 파일을 올리면 새로 바뀌어요</b>':''}`:'일반 생산관리창에서 내려받은 엑셀을 올리면 붉은색 품목을 BOM 미확정으로 표시해요'}</span></div>`:''}</div>
     <div class="tbl-wrap" style="margin-top:0"><table class="fit"><thead><tr><th>보기</th><th>단품코드</th><th>색상</th><th>명칭</th><th>비고 (단품마스터)</th><th>출고예정</th><th>수출 여부</th><th>창고 · 공급업체</th><th>시디즈행 단가</th><th>1원 · 계정대체</th><th>BOM 구성확정</th><th>단가 문서 상신</th><th>점검</th></tr></thead><tbody>
     ${list.slice(0,max).map(({r,j})=>{const id=r.code+'|'+r.color,op=of.open===id;return `<tr><td><button class="x" data-or="${esc(id)}" aria-expanded="${op}">${op?'닫기':'열기'}</button></td><td>${esc(r.code)}${r.used!=='사용'?`<br><span class="note">${esc(r.used)}</span>`:''}</td><td>${esc(r.color)}</td>
       <td class="l" style="max-width:170px" title="${esc(r.name)}">${esc(r.name)}</td><td class="l" style="max-width:150px" title="${esc(r.remark)}">${esc(r.remark)}</td><td class="r">${r.outQty?fmt(r.outQty):'-'}</td>
@@ -1463,6 +1464,7 @@ function renderOrd(){
   $('orScope').addEventListener('change',e=>{of.scope=e.target.value;renderOrd();});
   $('orSt').addEventListener('change',e=>{of.st=e.target.value;renderOrd();});
   $('orQ').addEventListener('input',e=>{of.q=e.target.value;clearTimeout(of.t);of.t=setTimeout(()=>{renderOrd();const i=$('orQ');i.focus();i.setSelectionRange(i.value.length,i.value.length);},250);});
+  if($('orPlan'))$('orPlan').addEventListener('change',e=>planOrd(e.target));
   $('orCsv').addEventListener('click',()=>ordCsv(list));
   $('viewOrd').querySelectorAll('[data-or]').forEach(b=>b.addEventListener('click',()=>{of.open=of.open===b.dataset.or?'':b.dataset.or;renderOrd();}));
   $('viewOrd').querySelectorAll('[data-tick]').forEach(b=>b.addEventListener('change',()=>tickOrd(b,list.find(x=>x.r.code+'|'+x.r.color===b.dataset.id))));
@@ -1478,12 +1480,21 @@ function ordDetail(r,j){
     ${miss.length?`<p class="note bad" style="margin-bottom:8px">사별단품마스터에 ${miss.join(' · ')}행이 없어요 (회사구분 ${esc(r.owner)})</p>`:''}
     ${std||miss.length?'':'<p class="note" style="margin-bottom:8px">창고 기준은 퍼시스행이 평의자2상품 · 평택의자상품일 때만 있어요. 이 품목은 눈으로 확인해 주세요.</p>'}
     ${r.bad.length?warnTable([{code:r.code,color:r.color,warn:r.bad.map(l=>({...l,why:badPrice(l)}))}]):`<p class="note" style="margin-bottom:8px">${r.nBom?'원가 BOM에 1원 · 계정대체 자재가 없어요 (무상사급 안의 자재는 원가 BOM에 없어 보지 못해요)':'원가 BOM이 없어요. ERP에 BOM을 등록했는지 확인해 주세요'}</p>`}
-    <div class="bar" style="margin-top:10px"><button class="btn" id="orLive">ERP 재공 확정 조회</button><span class="note" id="orLiveMsg">제품의 BOM 구성확정은 ERP 통합BOM관리에서 보고 아래에 체크해 주세요</span></div>
-    ${mode==='db'?`<div class="bar"><label><input type="checkbox" id="orBom" ${r.bomOk?'checked':''}> BOM 구성확정 확인함</label>
+    <div class="bar" style="margin-top:10px"><button class="btn" id="orLive">ERP 재공 확정 조회</button><span class="note" id="orLiveMsg">제품의 BOM 구성확정은 생산관리창 엑셀로 자동 표시돼요. 여기서는 재공의 확정 여부를 봐요</span></div>
+    ${mode==='db'?`<div class="bar">
       <input id="orMemo" maxlength="500" placeholder="메모" value="${esc(r.memo)}" style="min-width:300px"><button class="btn btn-p" id="orSave">저장</button><span class="note" id="orSaveMsg">${r.savedAt?`${esc(r.savedAt)} ${esc(r.savedBy)} 저장`:''}</span></div>`:'<p class="note">점검 결과 저장은 배포된 앱에서만 돼요</p><span id="orSave"></span>'}`;
 }
+// 일반 생산관리창 엑셀 올리기: 붉은색 품목 = BOM 구성 미확정
+async function planOrd(box){
+  const f=box.files[0];if(!f)return;
+  box.disabled=true;say('orPlanMsg','파일을 읽는 중…');
+  try{
+    const s=await jsonCall('/api/plan?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+    ords=await api('orders');renderOrd();say('ordMsg',`${s.at} 파일 반영: ${fmt(s.n)}개 품목 중 붉은색 ${s.red}개`);
+  }catch(e){say('orPlanMsg',e.message,true);box.value='';box.disabled=false;}
+}
 const postCheck=b=>jsonCall('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-// 목록의 [상신함] · [점검 완료] 체크: 누르면 바로 저장. 나머지 점검 내용(BOM 확인 · 메모 등)은 그대로 둔다
+// 목록의 [상신함] · [점검 완료] 체크: 누르면 바로 저장. 나머지 점검 내용(메모 등)은 그대로 둔다
 async function tickOrd(box,{r,j}){
   const on=box.checked,b={code:r.code,color:r.color,bomOk:r.bomOk,done:r.done,memo:r.memo||'',sig:r.sig||'',sentOn:r.sentOn||null},same=[...$('viewOrd').querySelectorAll('[data-tick]')].filter(x=>x.dataset.id===box.dataset.id);
   if(box.dataset.tick==='sent')b.sentOn=on?new Date().toLocaleDateString('sv'):null;else{b.done=on;b.sig=j.sig;}
@@ -1492,7 +1503,7 @@ async function tickOrd(box,{r,j}){
   catch(e){box.checked=!on;same.forEach(x=>x.disabled=false);say('ordMsg',e.message,true);}
 }
 async function saveOrd({r}){
-  const b={code:r.code,color:r.color,sentOn:r.sentOn||null,bomOk:$('orBom').checked,done:r.done,memo:$('orMemo').value.trim(),sig:r.sig||''};
+  const b={code:r.code,color:r.color,sentOn:r.sentOn||null,bomOk:r.bomOk,done:r.done,memo:$('orMemo').value.trim(),sig:r.sig||''};
   $('orSave').disabled=true;
   try{const s=await postCheck(b);Object.assign(r,b,{savedAt:s.savedAt,savedBy:s.savedBy});renderOrd();if($('orSaveMsg'))say('orSaveMsg','저장했어요');}
   catch(e){say('orSaveMsg',e.message,true);$('orSave').disabled=false;}
@@ -1503,7 +1514,7 @@ async function liveOrd(r){
     const w=(await api('livebom',{code:r.code,color:r.color})),lab=w.filter(l=>l.kind==='labor'),no=lab.filter(l=>!l.fixed);
     if(!$('orLiveMsg'))return;
     if(!w.length)say('orLiveMsg','ERP에 이 품목의 BOM이 없어요',true);
-    else say('orLiveMsg',no.length?`확정 안 된 재공 ${no.length}개: ${no.map(l=>`${l.code} ${l.color} ${l.name}`).join(' · ')}`:`재공 ${lab.length}개 모두 확정돼 있어요. 제품의 BOM 구성확정은 ERP에서 확인해 주세요`,!!no.length);
+    else say('orLiveMsg',no.length?`확정 안 된 재공 ${no.length}개: ${no.map(l=>`${l.code} ${l.color} ${l.name}`).join(' · ')}`:`재공 ${lab.length}개 모두 확정돼 있어요`,!!no.length);
   }catch(e){if($('orLiveMsg'))say('orLiveMsg',e.message,true);}
   if($('orLive'))$('orLive').disabled=false;
 }
@@ -1546,13 +1557,13 @@ const MENU=[
     {v:'ord',n:'1.3 주문품 기준정보 점검',t:'주문품 기준정보 점검',
      sub:'수주된 비관리주문품의 ERP 기준정보가 제대로 들어갔는지 코드별로 점검해요 (매일 아침 자료)',
      tip:'일반 생산관리창에 출고예정이 있는 비관리주문품을 모아 수출 여부 · 창고 · 단가 · 1원 자재를 자동으로 점검해요. 빨간색이 고칠 것이에요.',
-     help:['이상 없는 품목과 점검 완료한 품목은 목록에서 빠져요. 목록에서 [점검 완료]에 체크하면 바로 저장돼요. 다시 보려면 상태를 [점검 완료] · [점검 전 · 이상 없는 것 포함]으로 바꿔요. BOM 구성확정을 아직 확인하지 않은 것만으로는 목록에 남지 않아요.',
+     help:['이상 없는 품목과 점검 완료한 품목은 목록에서 빠져요. 목록에서 [점검 완료]에 체크하면 바로 저장돼요. 다시 보려면 상태를 [점검 완료] · [점검 전 · 이상 없는 것 포함]으로 바꿔요.',
        '목록은 일반 생산관리창의 출고예정이 있는 비관리주문품이에요 (한 달쯤 뒤 납기까지, 단종 제외). 아직 안 나온 코드는 [사용 · 개발 코드 전체]로 바꿔 찾아요.',
        '수출 여부: 단품마스터 비고의 마지막 / 뒤가 영어면 수출(예: STANBIC BANK /12KEN), 한글이 있으면 내수(예: 하나은행/영OPC)로 보고 FACTOR관리의 수출여부 체크와 비교해요. 비고에 / 가 없는데 수출로 체크된 것은 확인 표시만 해요.',
        '창고 · 공급업체: 퍼시스행이 평의자2상품인지 평택의자상품인지에 따라 정해진 창고 표와 비교해요. 단품마스터 회사구분이 시디즈면 시디즈행만, 퍼시스 · 일룸이면 그 회사행과 시디즈행을 봐요 (행이 없어도 표시). 그 밖의 구분은 [기준 없음]으로 나와요.',
        '시디즈행 단가: 시디즈행의 입고단가 · 공장도가 · 공장판매가가 비었거나 1원 이하면 표시해요.',
        '1원 · 계정대체: BOM을 풀어 단가가 1원 이하이거나 거래처가 계정대체인 자재를 찾아요. BOM이 없는 품목도 여기에 나와요.',
-       'BOM 구성확정은 자동으로 가져올 수 없어요. ERP 통합BOM관리에서 보고 [열기] → [BOM 구성확정 확인함]에 체크해요. [ERP 재공 확정 조회]로 재공의 확정 여부는 볼 수 있어요.',
+       'BOM 구성확정: 일반 생산관리창에서 내려받은 엑셀을 [생산관리창 엑셀 올리기]로 올리면, 품목코드가 붉은색인 품목을 [미확정]으로 표시해요. 팀에서 한 명만 올리면 모두에게 보여요. ERP에서 확정한 뒤 새로 내려받아 올리면 풀려요.',
        '단가 문서 상신: 단가 문서를 올린 뒤 목록에서 [상신함]에 체크하면 바로 저장되고, 단가가 들어올 때까지 [승인 대기]로 나와요. ERP 결재현황에서 승인되어 시디즈행 단가가 들어오면 다음 날 아침 [단가 반영됨]으로 자동으로 바뀌어요.',
        '[점검 완료]에 체크한 뒤 ERP 값이 바뀌면 [완료 뒤 값이 바뀜]으로 다시 나와요. ERP에서 고친 내용은 다음 날 아침에 반영돼요.']}]},
   {g:'2. 공장판매가',icon:'doc',items:[

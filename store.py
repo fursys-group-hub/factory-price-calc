@@ -4,7 +4,7 @@
 데이터링크는 이 PC에서만 열리므로, 이 PC가 뽑은 원가(server.py export 와 같은 칸)를 올려 두고 모두가 같이 본다.
 조회 결과 모양은 server.py 의 데이터링크 조회(api_*)와 같다 → 화면은 어느 쪽이든 그대로.
 """
-import base64, json, os, zlib
+import base64, json, os, re, zlib
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -125,11 +125,57 @@ def _checks_table(cn):
         sent_on text, memo text, sig text, saved_by text, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (code, color))""")
 
 
+# ── BOM 구성확정: 일반 생산관리창 엑셀(grd_list00_*.xls)에서 품목코드 칸이 붉은색이면 미확정. 데이터링크에는 이 값이 없어 파일로 받는다 ──
+def _plan_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_plan (id int PRIMARY KEY DEFAULT 1 CHECK (id=1), at text NOT NULL, red jsonb NOT NULL,
+        saved_by text, saved_at timestamptz NOT NULL DEFAULT now())""")
+
+
+def read_plan(raw):
+    """{품목코드|색상: 붉은색인가}"""
+    import xlrd
+    try:
+        book = xlrd.open_workbook(file_contents=raw, formatting_info=True)
+    except Exception:
+        raise ValueError('엑셀(.xls)을 읽지 못했어요. 일반 생산관리창에서 내려받은 파일 그대로 올려 주세요')
+    sh = book.sheet_by_index(0)
+    head = [str(sh.cell_value(0, c)).replace('\n', '').replace(' ', '') for c in range(sh.ncols)] if sh.nrows else []
+    if any(h not in head for h in ('품목코드', '색상', '포장라인', '재고구분')):
+        raise ValueError('일반 생산관리창 파일이 아니에요 (품목코드 · 색상 · 포장라인 · 재고구분 칸이 있어야 해요)')
+    ci, ki, out = head.index('품목코드'), head.index('색상'), {}
+    for r in range(1, sh.nrows):
+        code, color = (str(sh.cell_value(r, c)).strip() for c in (ci, ki))
+        if code and code != '품목코드':
+            bg = book.xf_list[sh.cell_xf_index(r, ci)].background
+            out[f'{code}|{color}'] = bool(bg.fill_pattern) and book.colour_map.get(bg.pattern_colour_index) == (255, 0, 0)
+    if not out:
+        raise ValueError('파일에 품목이 없어요')
+    return out
+
+
+def save_plan(name, raw, user):
+    m = re.search(r'(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)\d\d', name)
+    if not m:
+        raise ValueError('파일 이름에 내려받은 시각이 없어요. 이름을 바꾸지 않은 파일(grd_list00_날짜시각.xls)로 올려 주세요')
+    at, red = '{}-{}-{} {}:{}'.format(*m.groups()), read_plan(raw)
+    with connect() as cn:
+        _plan_table(cn)
+        old = cn.execute('SELECT at FROM fp_plan').fetchone()
+        if old and old[0] > at:
+            raise ValueError(f'더 새로운 파일({old[0]})이 이미 올라가 있어요. 고른 파일은 {at} 것이에요')
+        cn.execute("""INSERT INTO fp_plan (at, red, saved_by) VALUES (%s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET at=excluded.at, red=excluded.red, saved_by=excluded.saved_by, saved_at=now()""", (at, Jsonb(red), user))
+    return {'ok': True, 'at': at, 'n': len(red), 'red': sum(red.values())}
+
+
 def api_orders(q, need):
     """주문품 기준정보 점검 목록 + 점검자가 남긴 것 (BOM 확정 확인 · 단가 문서 상신일 · 완료 · 메모). sig = 완료를 누를 때의 값, 뒤에 값이 바뀌면 화면이 다시 표시한다"""
     with connect() as cn:
         _checks_table(cn)
-    return [{**json.loads(r.pop('body')), **r} for r in rows("""SELECT o.body, coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done, c.sent_on AS "sentOn", c.memo, c.sig,
+        _plan_table(cn)
+        at, red = cn.execute('SELECT at, red FROM fp_plan').fetchone() or (None, {})
+    # bomRed: 생산관리창 파일에서 붉은색인가. 파일에 없는 품목은 None
+    return [{**json.loads(r.pop('body')), **r, 'planAt': at, 'bomRed': red.get(f"{r['code']}|{r['color']}")} for r in rows("""SELECT o.code, o.color, o.body, coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done, c.sent_on AS "sentOn", c.memo, c.sig,
         c.saved_by AS "savedBy", to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt"
         FROM fp_orders o LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color ORDER BY o.code, o.color""")]
 

@@ -282,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/upload', '/api/quotes', '/api/file', '/api/check') or MODE != 'db':
+        if path not in ('/api/upload', '/api/quotes', '/api/file', '/api/check', '/api/plan') or MODE != 'db':
             return self.send(404, b'{"error":"not found"}', 'application/json')
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -291,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             raw, user = self.rfile.read(n), self.headers.get('X-Auth-User-Id')   # 저장한 사람: AI Playground SSO 프록시가 넣어 주는 사용자 (이 PC에서는 없음)
             if path == '/api/file':
                 return self.reply(200, store.save_file(parse_qs(urlparse(self.path).query).get('name', [''])[0], raw, user))
+            if path == '/api/plan':
+                return self.reply(200, store.save_plan(parse_qs(urlparse(self.path).query).get('name', [''])[0], raw, user))
             body = json.loads(raw or b'{}')
             status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_check(body, user) if path == '/api/check' else store.save_quote(body, user))
         except ValueError as e:   # json 오류 포함
