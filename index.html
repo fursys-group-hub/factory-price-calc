@@ -1458,7 +1458,7 @@ function renderOrd(){
     <div class="tbl-wrap" style="margin-top:0"><table class="fit"><thead><tr><th>보기</th><th>단품코드</th><th>색상</th><th>명칭</th><th>비고 (단품마스터)</th><th>출고예정</th><th>수출 여부</th><th>창고 · 공급업체</th><th>시디즈행 단가</th><th>1원 · 계정대체</th><th>BOM 구성확정</th><th>단가 문서 상신</th><th>점검</th></tr></thead><tbody>
     ${list.slice(0,max).map(({r,j})=>{const id=r.code+'|'+r.color,op=of.open===id;return `<tr><td><button class="x" data-or="${esc(id)}" aria-expanded="${op}">${op?'닫기':'열기'}</button></td><td>${esc(r.code)}${r.used!=='사용'?`<br><span class="note">${esc(r.used)}</span>`:''}</td><td>${esc(r.color)}</td>
       <td class="l" style="max-width:170px" title="${esc(r.name)}">${esc(r.name)}</td><td class="l" style="max-width:150px" title="${esc(r.remark)}">${esc(r.remark)}</td><td class="r">${r.outQty?fmt(r.outQty):'-'}</td>
-      ${['exp','wh','price','bom','fix'].map(k=>`<td style="white-space:normal">${chip(j.c[k])}</td>`).join('')}<td style="white-space:normal">${mode==='db'?`<label style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-tick="sent" data-id="${esc(id)}" ${r.sentOn?'checked':''}> 상신함</label><br>`:''}${chip(j.c.appr)}</td><td style="white-space:normal">${mode==='db'?`<label style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-tick="done" data-id="${esc(id)}" ${j.done?'checked':''}> 점검 완료</label>${j.changed?'<br>':''}`:''}${j.changed?'<span class="st del">완료 뒤 값이 바뀜</span>':mode==='db'?'':j.done?'<span class="st add">완료</span>':'<span class="st">점검 전</span>'}${r.memo?`<br><span class="note" title="${esc(r.memo)}">메모</span>`:''}</td></tr>${op?`<tr><td colspan="13" style="text-align:left;white-space:normal;background:#fafaf8">${ordDetail(r,j)}</td></tr>`:''}`;}).join('')||`<tr><td colspan="13">${of.st==='open'?'확인할 주문품이 없어요. 이상 없는 품목은 [점검 전 · 이상 없는 것 포함]에서 보여요':'조건에 맞는 주문품이 없어요'}</td></tr>`}
+      ${['exp','wh','price','bom','fix'].map(k=>`<td style="white-space:normal">${chip(j.c[k])}</td>`).join('')}<td style="white-space:normal">${mode==='db'?`<label style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-tick="sent" data-id="${esc(id)}" ${j.c.price.s==='ok'?'checked disabled title="시디즈행 단가가 들어와 있어 자동으로 체크돼요"':r.sentOn?'checked':''}> 상신함</label><br>`:''}${chip(j.c.appr)}</td><td style="white-space:normal">${mode==='db'?`<label style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-tick="done" data-id="${esc(id)}" ${j.done?'checked':''}> 점검 완료</label>${j.changed?'<br>':''}`:''}${j.changed?'<span class="st del">완료 뒤 값이 바뀜</span>':mode==='db'?'':j.done?'<span class="st add">완료</span>':'<span class="st">점검 전</span>'}${r.memo?`<br><span class="note" title="${esc(r.memo)}">메모</span>`:''}</td></tr>${op?`<tr><td colspan="13" style="text-align:left;white-space:normal;background:#fafaf8">${ordDetail(r,j)}</td></tr>`:''}`;}).join('')||`<tr><td colspan="13">${of.st==='open'?'확인할 주문품이 없어요. 이상 없는 품목은 [점검 전 · 이상 없는 것 포함]에서 보여요':'조건에 맞는 주문품이 없어요'}</td></tr>`}
     </tbody></table></div>${list.length>max?`<p class="note">${fmt(list.length)}개 중 ${max}개만 보여요. 검색이나 상태로 좁혀 주세요</p>`:''}`;
   $('orScope').value=of.scope;$('orSt').value=of.st;
   $('orScope').addEventListener('change',e=>{of.scope=e.target.value;renderOrd();});
@@ -1496,7 +1496,7 @@ async function planOrd(box){
 const postCheck=b=>jsonCall('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 // 목록의 [상신함] · [점검 완료] 체크: 누르면 바로 저장. 나머지 점검 내용(메모 등)은 그대로 둔다
 async function tickOrd(box,{r,j}){
-  const on=box.checked,b={code:r.code,color:r.color,bomOk:r.bomOk,done:r.done,memo:r.memo||'',sig:r.sig||'',sentOn:r.sentOn||null},same=[...$('viewOrd').querySelectorAll('[data-tick]')].filter(x=>x.dataset.id===box.dataset.id);
+  const on=box.checked,b={code:r.code,color:r.color,bomOk:r.bomOk,done:r.done,memo:r.memo||'',sig:r.sig||'',sentOn:r.sentOn||null},same=[...$('viewOrd').querySelectorAll('[data-tick]')].filter(x=>x.dataset.id===box.dataset.id&&!x.disabled);
   if(box.dataset.tick==='sent')b.sentOn=on?new Date().toLocaleDateString('sv'):null;else{b.done=on;b.sig=j.sig;}
   same.forEach(x=>x.disabled=true);
   try{const s=await postCheck(b);Object.assign(r,b,{savedAt:s.savedAt,savedBy:s.savedBy});renderOrd();say('ordMsg',`${r.code} ${r.color} ${box.dataset.tick==='sent'?'단가 문서 상신':'점검 완료'} ${on?'체크':'체크 해제'} 저장`);}
@@ -1564,7 +1564,7 @@ const MENU=[
        '시디즈행 단가: 시디즈행의 입고단가 · 공장도가 · 공장판매가가 비었거나 1원 이하면 표시해요.',
        '1원 · 계정대체: BOM을 풀어 단가가 1원 이하이거나 거래처가 계정대체인 자재를 찾아요. BOM이 없는 품목도 여기에 나와요.',
        'BOM 구성확정: 일반 생산관리창에서 내려받은 엑셀을 [생산관리창 엑셀 올리기]로 올리면, 품목코드가 붉은색인 품목을 [미확정]으로 표시해요. 팀에서 한 명만 올리면 모두에게 보여요. ERP에서 확정한 뒤 새로 내려받아 올리면 풀려요.',
-       '단가 문서 상신: 단가 문서를 올린 뒤 목록에서 [상신함]에 체크하면 바로 저장되고, 단가가 들어올 때까지 [승인 대기]로 나와요. ERP 결재현황에서 승인되어 시디즈행 단가가 들어오면 다음 날 아침 [단가 반영됨]으로 자동으로 바뀌어요.',
+       '단가 문서 상신: 단가 문서를 올린 뒤 목록에서 [상신함]에 체크하면 바로 저장되고, 단가가 들어올 때까지 [승인 대기]로 나와요. 시디즈행 단가가 이미 들어와 있으면 자동으로 체크돼요. ERP 결재현황에서 승인되어 시디즈행 단가가 들어오면 다음 날 아침 [단가 반영됨]으로 자동으로 바뀌어요.',
        '[점검 완료]에 체크한 뒤 ERP 값이 바뀌면 [완료 뒤 값이 바뀜]으로 다시 나와요. ERP에서 고친 내용은 다음 날 아침에 반영돼요.']}]},
   {g:'2. 공장판매가',icon:'doc',items:[
     {v:'calc',n:'2.1 공판가 산출 (EP 상신)',t:'공장판매가 산출',
