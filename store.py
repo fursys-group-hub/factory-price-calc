@@ -168,16 +168,35 @@ def save_plan(name, raw, user):
     return {'ok': True, 'at': at, 'n': len(red), 'red': sum(red.values())}
 
 
+# ── 재공 BOM 확정: ERP 실시간 조회(livebom) 결과를 품목마다 최신 한 줄로 남겨 모두가 같이 본다 ──
+def _wip_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_wip (code text, color text, n int NOT NULL, unfixed jsonb NOT NULL, at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (code, color))""")
+
+
+def save_wip(code, color, lines):
+    """n = 재공 수 (ERP에 BOM이 없으면 -1), unfixed = 확정 안 된 재공"""
+    wip = [r for r in lines if r['kind'] == 'labor']
+    n, un = len(wip) if lines else -1, [{k: r[k] for k in ('code', 'color', 'name')} for r in wip if not r['fixed']]
+    with connect() as cn:
+        _wip_table(cn)
+        at = cn.execute("""INSERT INTO fp_wip (code, color, n, unfixed) VALUES (%s, %s, %s, %s)
+            ON CONFLICT (code, color) DO UPDATE SET n=excluded.n, unfixed=excluded.unfixed, at=now()
+            RETURNING to_char(at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')""", (code, color, n, Jsonb(un))).fetchone()[0]
+    return {'ok': True, 'wipN': n, 'wipOpen': un, 'wipAt': at}
+
+
 def api_orders(q, need):
     """주문품 기준정보 점검 목록 + 점검자가 남긴 것 (BOM 확정 확인 · 단가 문서 상신일 · 완료 · 메모). sig = 완료를 누를 때의 값, 뒤에 값이 바뀌면 화면이 다시 표시한다"""
     with connect() as cn:
         _checks_table(cn)
         _plan_table(cn)
+        _wip_table(cn)
         at, red = cn.execute('SELECT at, red FROM fp_plan').fetchone() or (None, {})
     # bomRed: 생산관리창 파일에서 붉은색인가. 파일에 없는 품목은 None
     return [{**json.loads(r.pop('body')), **r, 'planAt': at, 'bomRed': red.get(f"{r['code']}|{r['color']}")} for r in rows("""SELECT o.code, o.color, o.body, coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done, c.sent_on AS "sentOn", c.memo, c.sig,
-        c.saved_by AS "savedBy", to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt"
-        FROM fp_orders o LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color ORDER BY o.code, o.color""")]
+        c.saved_by AS "savedBy", to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt",
+        w.n AS "wipN", w.unfixed AS "wipOpen", to_char(w.at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "wipAt"
+        FROM fp_orders o LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color LEFT JOIN fp_wip w ON w.code=o.code AND w.color=o.color ORDER BY o.code, o.color""")]
 
 
 def save_check(body, user):
