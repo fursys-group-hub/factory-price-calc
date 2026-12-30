@@ -1432,7 +1432,8 @@ function judge(r){
 }
 async function loadOrd(){
   $('viewOrd').innerHTML='<p class="note" id="ordMsg">주문품을 조회하는 중…</p>';
-  try{ords=await api('orders');renderOrd();}catch(e){say('ordMsg',e.message,true);}
+  try{ords=await api('orders');renderOrd();}catch(e){return say('ordMsg',e.message,true);}
+  wipAll();
 }
 // 봐야 할 회사 줄: 단품마스터 회사구분이 시디즈면 시디즈행만, 퍼시스 · 일룸이면 그 회사행과 시디즈행
 const needCorp=r=>['퍼시스','일룸'].includes(r.owner)?[r.owner,'시디즈']:['시디즈'];
@@ -1455,7 +1456,7 @@ function renderOrd(){
       <select id="orSt" aria-label="상태"><option value="open">점검 전 · 확인할 것만</option><option value="bad">점검 전 · 고칠 것만</option><option value="todo">점검 전 · 이상 없는 것 포함</option><option value="wait">단가 문서 승인 대기</option><option value="done">점검 완료</option><option value="">전체 (점검 전 + 완료)</option></select>
       <input id="orQ" placeholder="단품코드 · 명칭 · 비고" value="${esc(of.q)}" style="min-width:230px"><button class="btn" id="orCsv">CSV 저장</button><span class="note" id="ordMsg"></span></div>
     <div class="bar"><span class="note">${fmt(all.length)}개 중 이상 없음 ${all.filter(x=>!x.j.open).length} · 고칠 것 있음 <b class="up" style="min-width:0">${all.filter(st.bad).length}</b> · 승인 대기 ${all.filter(st.wait).length} · 점검 완료 ${all.filter(st.done).length} — 수출 여부 ${n('exp')} · 창고 ${n('wh')} · 시디즈행 단가 ${n('price')} · 미단가 ${n('bom')} · BOM 미확정 ${n('fix')} · 재공 미확정 ${n('wip')}</span></div>
-    ${mode==='db'?`<div class="bar"><label class="btn" style="cursor:pointer">생산관리창 엑셀 올리기<input type="file" id="orPlan" accept=".xls" style="display:none"></label><span class="note" id="orPlanMsg">${planAt?`BOM 구성확정 기준: ${esc(planAt)}에 내려받은 파일${planAt.slice(0,10)<new Date().toLocaleDateString('sv')?' — <b class="up" style="min-width:0">오늘 파일을 올리면 새로 바뀌어요</b>':''}`:'일반 생산관리창에서 내려받은 엑셀을 올리면 붉은색 품목을 BOM 미확정으로 표시해요'}</span></div><div class="bar"><button class="btn" id="orWip" ${wipRun?'disabled':''}>재공 BOM 확정 조회</button><span class="note" id="orWipMsg">${wipRun?'ERP 조회 중…':wipAt?`마지막 조회: ${esc(wipAt)}`:'수주된 품목의 재공이 ERP에서 확정됐는지 한 번에 조회해요 (2~3분)'}</span></div>`:''}</div>
+    ${mode==='db'?`<div class="bar"><label class="btn" style="cursor:pointer">생산관리창 엑셀 올리기<input type="file" id="orPlan" accept=".xls" style="display:none"></label><span class="note" id="orPlanMsg">${planAt?`BOM 구성확정 기준: ${esc(planAt)}에 내려받은 파일${planAt.slice(0,10)<new Date().toLocaleDateString('sv')?' — <b class="up" style="min-width:0">오늘 파일을 올리면 새로 바뀌어요</b>':''}`:'일반 생산관리창에서 내려받은 엑셀을 올리면 붉은색 품목을 BOM 미확정으로 표시해요'}</span></div><div class="bar"><button class="btn" id="orWip" ${wipRun?'disabled':''}>재공 BOM 전체 다시 조회</button><span class="note" id="orWipMsg">${wipRun?'ERP 조회 중…':wipAt?`마지막 조회: ${esc(wipAt)}`:''}</span></div>`:''}</div>
     <div class="tbl-wrap" style="margin-top:0"><table class="fit" style="word-break:keep-all"><thead><tr><th>보기</th><th>단품코드</th><th>색상</th><th>명칭</th><th>비고 (단품마스터)</th><th>출고예정</th><th>수출 여부</th><th>창고 · 공급업체</th><th>시디즈행 단가</th><th>미단가</th><th>BOM 구성확정</th><th>재공 BOM 확정</th><th>단가 문서 상신</th><th>점검</th></tr></thead><tbody>
     ${list.slice(0,max).map(({r,j})=>{const id=r.code+'|'+r.color,op=of.open===id;return `<tr><td><button class="x" data-or="${esc(id)}" aria-expanded="${op}">${op?'닫기':'열기'}</button></td><td>${esc(r.code)}${r.used!=='사용'?`<br><span class="note">${esc(r.used)}</span>`:''}</td><td>${esc(r.color)}</td>
       <td class="l" style="max-width:140px" title="${esc(r.name)}">${esc(r.name)}</td><td class="l" style="max-width:110px" title="${esc(r.remark)}">${esc(r.remark)}</td><td class="r">${r.outQty?fmt(r.outQty):'-'}</td>
@@ -1466,7 +1467,7 @@ function renderOrd(){
   $('orSt').addEventListener('change',e=>{of.st=e.target.value;renderOrd();});
   $('orQ').addEventListener('input',e=>{of.q=e.target.value;clearTimeout(of.t);of.t=setTimeout(()=>{renderOrd();const i=$('orQ');i.focus();i.setSelectionRange(i.value.length,i.value.length);},250);});
   if($('orPlan'))$('orPlan').addEventListener('change',e=>planOrd(e.target));
-  if($('orWip'))$('orWip').addEventListener('click',wipAll);
+  if($('orWip'))$('orWip').addEventListener('click',()=>wipAll(true));
   $('orCsv').addEventListener('click',()=>ordCsv(list));
   $('viewOrd').querySelectorAll('[data-or]').forEach(b=>b.addEventListener('click',()=>{of.open=of.open===b.dataset.or?'':b.dataset.or;renderOrd();}));
   $('viewOrd').querySelectorAll('[data-tick]').forEach(b=>b.addEventListener('change',()=>tickOrd(b,list.find(x=>x.r.code+'|'+x.r.color===b.dataset.id))));
@@ -1517,19 +1518,26 @@ async function liveOrd(r){
   try{await wipOne(r);renderOrd();}
   catch(e){if($('orLiveMsg')){say('orLiveMsg',e.message,true);$('orLive').disabled=false;}}
 }
-// 오늘 확정으로 나온 품목은 건너뛴다. ERP가 몰리지 않게 하나씩 조회하고, 두 번 이어서 실패하면 멈춘다
+// 메뉴를 열면 자동으로: 확정이 아닌 수주 품목만 조회 (다른 사람이 30분 안에 조회한 것은 건너뜀). 버튼(all)은 확정까지 모두 다시.
+// ERP가 몰리지 않게 하나씩 조회하고, 두 번 이어서 실패하면 멈춘다. 하나씩 저장되므로 중간에 닫아도 다음에 이어진다
 let wipRun=false;
-async function wipAll(){
-  if(wipRun)return;
-  const day=new Date().toLocaleDateString('sv'),todo=ords.filter(r=>r.outQty>0&&!((r.wipAt||'').startsWith(day)&&r.wipN>=0&&!r.wipOpen.length));
+async function wipAll(all){
+  if(wipRun||mode!=='db'||!ords)return;
+  const since=new Date(Date.now()-18e5).toLocaleString('sv').slice(0,16),todo=ords.filter(r=>r.outQty>0&&(all||judge(r).c.wip.s!=='ok'&&!(r.wipAt>since)));
+  if(!todo.length)return;
   let ok=0,fail=0,row=0,err='';
-  wipRun=true;$('orWip').disabled=true;
+  wipRun=true;if($('orWip'))$('orWip').disabled=true;
   for(const r of todo){
-    say('orWipMsg',`ERP 조회 중 ${ok+fail+1} / ${todo.length}`);
+    if($('orWipMsg'))say('orWipMsg',`ERP 조회 중 ${ok+fail+1} / ${todo.length}`);
     try{await wipOne(r);ok++;row=0;}catch(e){fail++;err=e.message;if(++row>1)break;}
   }
-  wipRun=false;renderOrd();
-  say('orWipMsg',!todo.length?'오늘 이미 모두 확정으로 확인했어요':`${ok}개 조회함${fail?` · 실패 ${fail}개 (${err})`:''}`,!!fail);
+  wipRun=false;
+  try{ords=await api('orders');}catch(e){}   // 조회하는 동안 다른 곳에서 바뀐 내용까지 새로 받는다
+  const memo=$('orMemo')&&$('orMemo').value,at=(document.activeElement||{}).id;   // 쓰던 메모 · 검색은 그대로 둔다
+  renderOrd();
+  if(memo!=null&&$('orMemo'))$('orMemo').value=memo;
+  if((at==='orMemo'||at==='orQ')&&$(at))$(at).focus();
+  if($('orWipMsg'))say('orWipMsg',`${ok}개 조회함${fail?` · 실패 ${fail}개 (${err})`:''}`,!!fail);
 }
 function ordCsv(list){
   const cell=v=>`"${String(v==null?'':v).replace(/"/g,'""')}"`,out=[['단품코드','색상','명칭','사용구분','비고','출고예정','수출 여부','창고 · 공급업체','창고 다른 곳','시디즈행 단가','미단가','해당 자재','BOM 구성확정','재공 BOM 확정','확정 안 된 재공','단가 결재','단가 문서 상신일','점검','메모']];
@@ -1577,7 +1585,7 @@ const MENU=[
        '시디즈행 단가: 시디즈행의 입고단가 · 공장도가 · 공장판매가가 비었거나 1원 이하면 표시해요.',
        '미단가: BOM을 풀어 단가가 1원 이하이거나 거래처가 계정대체인 자재를 찾아요. BOM이 없는 품목도 여기에 나와요.',
        'BOM 구성확정: 일반 생산관리창에서 내려받은 엑셀을 [생산관리창 엑셀 올리기]로 올리면, 품목코드가 붉은색인 품목을 [미확정]으로 표시해요. 팀에서 한 명만 올리면 모두에게 보여요. ERP에서 확정한 뒤 새로 내려받아 올리면 풀려요.',
-       '재공 BOM 확정: [재공 BOM 확정 조회]를 누르면 수주된 품목의 재공이 확정됐는지 ERP에서 바로 조회해요. 결과는 모두에게 보이고, 오늘 확정으로 나온 품목은 다시 조회하지 않아요.',
+       '재공 BOM 확정: 이 메뉴를 열면 아직 확정이 아닌 수주 품목만 ERP에서 자동으로 조회하고, 결과는 모두에게 보여요. 확정으로 나온 품목은 다시 조회하지 않으니, 확정이 풀렸는지 보려면 [재공 BOM 전체 다시 조회]를 눌러요 (2~3분).',
        '단가 문서 상신: 단가 문서를 올린 뒤 목록에서 [상신함]에 체크하면 바로 저장되고, 단가가 들어올 때까지 [승인 대기]로 나와요. 시디즈행 단가가 이미 들어와 있으면 자동으로 체크돼요. ERP 결재현황에서 승인되어 시디즈행 단가가 들어오면 다음 날 아침 [단가 반영됨]으로 자동으로 바뀌어요.',
        '[점검 완료]에 체크한 뒤 ERP 값이 바뀌면 [완료 뒤 값이 바뀜]으로 다시 나와요. ERP에서 고친 내용은 다음 날 아침에 반영돼요.']}]},
   {g:'2. 공장판매가',icon:'doc',items:[
@@ -1700,7 +1708,7 @@ function renderDataBar(){
 }
 async function initData(){
   try{const r=await fetch('/api/info');const j=await r.json();mode=j.mode;info=j.data||{};}catch(e){mode='';}
-  renderDataBar();if(view==='ord'&&ords)renderOrd();   // 저장 칸은 허브(db)에서만 보인다
+  renderDataBar();if(view==='ord'&&ords){renderOrd();wipAll();}   // 저장 칸은 허브(db)에서만 보인다
 }
 
 /* ── 초기 실행 ── */
