@@ -57,7 +57,8 @@ def flatten(rows):
         wip = stop is None and '재공' in (r.get('supplyKindName') or '')
         code, color = (r.get('itemCode') or '').strip(), (r.get('itemColor') or '').strip()
         x = out.setdefault((wip, code, color), {'kind': 'labor' if wip else 'material', 'code': code, 'color': color,
-                                                'name': r.get('itemName') or '', 'qty': 0.0, 'inner': 0.0})
+                                                'name': r.get('itemName') or '', 'qty': 0.0, 'inner': 0.0,
+                                                'fixed': r.get('routeConfirmed') == 'Y'})   # 재공 공정 확정 여부. 제품의 'BOM 구성확정'은 이 조회에 없다
         x['qty' if stop is None else 'inner'] += q
         if stop is None and not wip:
             stop = lv

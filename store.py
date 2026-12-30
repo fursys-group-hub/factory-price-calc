@@ -24,8 +24,10 @@ KINDS = {
                          ('거래처', 'vendor', 'text'), ('단가', 'price', 'float8')], ['code']),
     # 오래된 단종품 · 나머지 재공의 BOM: 줄로 풀면 170만 줄이라 코드마다 한 줄로 압축해 둔다 (pack/unpack)
     'old': ('fp_bom_old', [('단품코드', 'item_code', 'text'), ('내용', 'body', 'text')], ['item_code']),
+    # 주문품 기준정보 점검: 품목마다 server.py api_orders 한 줄을 JSON 그대로
+    'orders': ('fp_orders', [('단품코드', 'code', 'text'), ('색상', 'color', 'text'), ('출고예정', 'out_qty', 'float8'), ('내용', 'body', 'text')], ['code, color']),
 }
-KIND_NAME = {'items': '품목', 'bom': 'BOM', 'mats': '자재단가', 'old': '보관 BOM'}
+KIND_NAME = {'items': '품목', 'bom': 'BOM', 'mats': '자재단가', 'old': '보관 BOM', 'orders': '주문품 점검'}
 LINE = ('itemColor', 'code', 'color', 'name', 'kind', 'qty', 'price', 'amount', 'vendor')
 
 
@@ -116,6 +118,33 @@ def api_base(q, need):
 
 def api_audit(q, need):
     return rows(f"""SELECT {HEAD}, changed_at AS "changedAt", is_export AS "export", has_cost AS "hasCost" FROM fp_items WHERE audit=1 ORDER BY code, color""")
+
+
+def _checks_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_checks (code text, color text, bom_ok boolean NOT NULL DEFAULT false, done boolean NOT NULL DEFAULT false,
+        sent_on text, memo text, sig text, saved_by text, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (code, color))""")
+
+
+def api_orders(q, need):
+    """주문품 기준정보 점검 목록 + 점검자가 남긴 것 (BOM 확정 확인 · 단가 문서 상신일 · 완료 · 메모). sig = 완료를 누를 때의 값, 뒤에 값이 바뀌면 화면이 다시 표시한다"""
+    with connect() as cn:
+        _checks_table(cn)
+    return [{**json.loads(r.pop('body')), **r} for r in rows("""SELECT o.body, coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done, c.sent_on AS "sentOn", c.memo, c.sig,
+        c.saved_by AS "savedBy", to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt"
+        FROM fp_orders o LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color ORDER BY o.code, o.color""")]
+
+
+def save_check(body, user):
+    code, color = str(body.get('code') or '').strip(), str(body.get('color') or '').strip()
+    if not code or not color:
+        raise ValueError('단품코드와 색상을 확인해 주세요')
+    with connect() as cn:
+        _checks_table(cn)
+        at = cn.execute("""INSERT INTO fp_checks (code, color, bom_ok, done, sent_on, memo, sig, saved_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (code, color) DO UPDATE SET bom_ok=excluded.bom_ok, done=excluded.done, sent_on=excluded.sent_on, memo=excluded.memo, sig=excluded.sig, saved_by=excluded.saved_by, saved_at=now()
+            RETURNING to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')""",
+                        (code, color, bool(body.get('bomOk')), bool(body.get('done')), str(body.get('sentOn') or '')[:10] or None, str(body.get('memo') or '')[:500], str(body.get('sig') or '')[:5000], user)).fetchone()[0]
+    return {'ok': True, 'savedAt': at, 'savedBy': user}
 
 
 def info():

@@ -8,7 +8,7 @@
 
 명령 (이 PC)
   python server.py [포트]          화면 + 데이터링크 조회 (127.0.0.1)
-  python server.py export [폴더]   원가 파일 4개(CSV)를 만든다 (기본 다운로드 폴더)
+  python server.py export [폴더]   원가 파일 5개(CSV)를 만든다 (기본 다운로드 폴더)
   python server.py push            원가를 뽑아 허브 앱에 바로 올린다. .env.local 의 FP_HUB_SESSION(이 앱에 로그인한 쿠키 __hub_session) 필요
 """
 import csv, datetime as dt, json, os, sys, time
@@ -29,6 +29,8 @@ PICK = "ROW_NUMBER() OVER (PARTITION BY 단품코드, 단품색상 ORDER BY CASE
 PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
 FACTOR = 'sidiz.DM_ERP_시디즈_FACTOR관리_PCO0010_M01'   # 수출여부: 1=수출, 그 밖(0·미등록)=내수
 PLANT = 'PSE'
+PLAN = 'sidiz.DM_ERP_시디즈_일반_생산계획관리_PPI0010_M01'   # 일반 생산관리창. 하루치만 있고 한 달쯤 뒤 납기까지의 출고예정이 들어 있다
+ITEM = '[group].[DM_단품마스터+소속법인사별단품마스터]'   # 단품마스터: 비고 · 기준품 · 첫주문일 (품목마다 소속 회사 한 줄)
 AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
 
 
@@ -159,6 +161,39 @@ def api_audit(q):
     return _audit['rows']
 
 
+def api_orders(q=None):
+    """주문품 기준정보 점검: 사용·개발 중인 평택 생산 비관리주문품 전체 + 생산관리창의 출고예정(수주). 판정은 화면에서"""
+    rows = query(f"""SELECT t.단품코드 AS code, t.단품색상 AS color, t.단품명칭 AS name, t.사용구분 AS used, t.제품구분 AS grp, d.[비고(단품)] AS remark,
+          f.수출여부 AS export, CASE WHEN f.단품코드 IS NULL THEN 0 ELSE 1 END AS factor, p.q AS outQty, p.stock AS stock,
+          d.기준품코드 AS baseCode, d.기준품색상 AS baseColor, CONVERT(char(10), d.최초주문일시, 23) AS firstOrder
+        FROM {MASTER} t LEFT JOIN {ITEM} d ON d.단품코드=t.단품코드 AND d.단품색상=t.단품색상
+          LEFT JOIN {FACTOR} f ON f.생산사업장코드=? AND f.단품코드=t.단품코드 AND f.색상=t.단품색상
+          LEFT JOIN (SELECT 품목코드, 색상, SUM([(기간)총출고예정]) AS q, SUM(현재고) AS stock FROM {PLAN} WHERE 사업장=N'시디즈평택공장' GROUP BY 품목코드, 색상) p
+            ON p.품목코드=t.단품코드 AND p.색상=t.단품색상
+        WHERE t.회사=N'시디즈' AND t.표준구분=N'비관리주문품' AND t.사용구분 IN (N'사용', N'개발') AND t.생산지창고=N'시디즈평택' AND t.[상/제품구분]=N'제품'
+        ORDER BY t.단품코드, t.단품색상""", PLANT)
+    got = {(r['code'], r['color']): {**r, 'corps': [], 'bad': [], 'nBom': 0} for r in rows}
+    codes = sorted({c for c, _ in got})
+    for i in range(0, len(codes), 500):
+        part = codes[i:i + 500]
+        marks = ','.join('?' * len(part))
+        for r in query(f"""SELECT 단품코드 AS code, 단품색상 AS color, 회사 AS corp, 제품구분 AS grp, 입고창고 AS wIn, 출고창고 AS wOut, 생산지창고 AS wMake, 공급업체 AS vendor,
+              입고단가 AS pIn, 공장도가 AS pFac, 공장판매가 AS pSell FROM {MASTER} WHERE 단품코드 IN ({marks}) ORDER BY 회사""", *part):
+            k = (r.pop('code'), r.pop('color'))
+            if k in got:
+                got[k]['corps'].append({x: float(v) if x[0] == 'p' and v is not None else v for x, v in r.items()})
+        for r in query(f"""SELECT [단품(재공)코드] AS ic, [단품(재공)컬러] AS ik, COUNT(*) AS n FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드] IN ({marks})
+              GROUP BY [단품(재공)코드], [단품(재공)컬러]""", PLANT, *part):
+            if (r['ic'], r['ik']) in got:
+                got[r['ic'], r['ik']]['nBom'] = r['n']
+        for r in query(f"""SELECT [단품(재공)코드] AS ic, [단품(재공)컬러] AS ik, 자재코드 AS code, 자재컬러 AS color, 자재명칭 AS name, 'material' AS kind, [자재(가공)단가] AS price, 주거래처 AS vendor
+            FROM {COST} WHERE 사업장코드=? AND [자재비/가공비]=N'자재비' AND (ISNULL([자재(가공)단가],0)<=1 OR 주거래처 LIKE N'%계정대체%') AND [단품(재공)코드] IN ({marks})""", PLANT, *part):
+            k = (r.pop('ic'), r.pop('ik'))
+            if k in got:
+                got[k]['bad'].append({**r, 'price': None if r['price'] is None else float(r['price'])})
+    return list(got.values())
+
+
 class BadInput(Exception):
     pass
 
@@ -181,12 +216,12 @@ import importlib.util
 MODE = 'db' if os.environ.get('DATABASE_URL') else 'dw' if importlib.util.find_spec('pyodbc') else 'none'
 if MODE == 'db':
     import store
-    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit, '/api/items': store.api_items,
+    API = {'/api/cost': store.api_cost, '/api/bom': store.api_bom, '/api/material': store.api_material, '/api/base': store.api_base, '/api/audit': store.api_audit, '/api/items': store.api_items, '/api/orders': store.api_orders,
            '/api/quotes': store.api_quotes, '/api/quote': store.api_quote}
 elif MODE == 'none':
     API = {}
 else:
-    API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit, '/api/items': api_items}
+    API = {'/api/cost': api_cost, '/api/bom': api_bom, '/api/material': api_material, '/api/base': api_base, '/api/audit': api_audit, '/api/items': api_items, '/api/orders': api_orders}
 
 
 def plain(v):
@@ -247,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/upload', '/api/quotes', '/api/file') or MODE != 'db':
+        if path not in ('/api/upload', '/api/quotes', '/api/file', '/api/check') or MODE != 'db':
             return self.send(404, b'{"error":"not found"}', 'application/json')
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -257,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/file':
                 return self.reply(200, store.save_file(parse_qs(urlparse(self.path).query).get('name', [''])[0], raw, user))
             body = json.loads(raw or b'{}')
-            status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_quote(body, user))
+            status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_check(body, user) if path == '/api/check' else store.save_quote(body, user))
         except ValueError as e:   # json 오류 포함
             status, out = 400, {'error': str(e)}
         except Exception as e:
@@ -301,7 +336,7 @@ def old_boms(have):
 
 
 def export(folder):
-    """허브 앱에 올릴 원가 파일 4개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
+    """허브 앱에 올릴 원가 파일 5개 (UTF-8 BOM CSV). 칸 이름은 화면이 읽는 이름이라 바꾸지 않는다"""
     t = time.time()
     day = dt.date.today().strftime('%Y%m%d')
     flag = f"CASE WHEN m.회사=N'시디즈' AND m.{KIND} AND m.사용구분 IN (N'사용', N'개발') AND m.[상/제품구분]=N'제품' AND m.생산지창고=N'시디즈평택' THEN 1 ELSE 0 END"
@@ -348,8 +383,9 @@ def export(folder):
             FROM {COST} WHERE 사업장코드=? AND [상품/제품/재공]=N'재공' AND [단품(재공)코드] IN ({','.join('?' * len(part))})""", PLANT, *part)
     mats = query(f"""SELECT 자재코드, 색상, 자재명, 거래처명 AS 거래처, 자재단가 AS 단가 FROM {PRICE}
         WHERE 사업장코드=? AND 거래구분=N'주거래' AND 상태=N'사용중' AND 확정구분 LIKE N'확정%' AND 통화='KRW'""", PLANT)
+    orders = [{'단품코드': r['code'], '색상': r['color'], '출고예정': r['outQty'], '내용': json.dumps(r, ensure_ascii=False, default=plain)} for r in api_orders()]
     out = Path(folder)
-    for kind, data in (('품목', items), ('BOM', lines), ('자재단가', mats), ('보관BOM', old_boms({(r['단품코드'], r['색상']) for r in lines}))):
+    for kind, data in (('주문품점검', orders), ('품목', items), ('BOM', lines), ('자재단가', mats), ('보관BOM', old_boms({(r['단품코드'], r['색상']) for r in lines}))):
         path = out / f'공장판매가_원가_{kind}_{day}.csv'
         with open(path, 'w', encoding='utf-8-sig', newline='') as f:
             w = csv.writer(f)
@@ -398,7 +434,7 @@ def push():
     call = call or hub_call
     with tempfile.TemporaryDirectory() as tmp:
         day = export(tmp)
-        for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('old', '보관BOM'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
+        for kind, name in (('mats', '자재단가'), ('bom', 'BOM'), ('old', '보관BOM'), ('orders', '주문품점검'), ('items', '품목')):   # 품목을 마지막에: 원가 기준 시각이 바뀌는 시점
             with open(Path(tmp) / f'공장판매가_원가_{name}_{day}.csv', encoding='utf-8-sig', newline='') as f:
                 rd = csv.reader(f)
                 head = next(rd)
