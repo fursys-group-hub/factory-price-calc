@@ -11,7 +11,8 @@
   python server.py export [폴더]   원가 파일 5개(CSV)를 만든다 (기본 다운로드 폴더)
   python server.py push            원가를 뽑아 허브 앱에 바로 올린다. .env.local 의 FP_HUB_SESSION(이 앱에 로그인한 쿠키 __hub_session) 필요
 """
-import csv, datetime as dt, json, os, sys, time
+import csv, datetime as dt, json, os, re, sys, time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -30,7 +31,7 @@ PRICE = 'sidiz.DM_ERP_시디즈_거래처별단가조회_BPR0020_M01'
 FACTOR = 'sidiz.DM_ERP_시디즈_FACTOR관리_PCO0010_M01'   # 수출여부: 1=수출, 그 밖(0·미등록)=내수
 PLANT = 'PSE'
 PLAN = 'sidiz.DM_ERP_시디즈_일반_생산계획관리_PPI0010_M01'   # 일반 생산관리창. 하루치만 있고 한 달쯤 뒤 납기까지의 출고예정이 들어 있다
-ITEM = '[group].[DM_단품마스터+소속법인사별단품마스터]'   # 단품마스터: 비고 · 기준품 · 첫주문일 (품목마다 소속 회사 한 줄)
+ITEM = '[group].[DM_단품마스터+소속법인사별단품마스터]'   # 단품마스터: 회사구분 · 비고 · 기준품 · 첫주문일 (품목마다 소속 회사 한 줄)
 AUDIT_TTL = 600   # 초. 원본은 하루 한 번(새벽) 적재
 
 
@@ -161,9 +162,28 @@ def api_audit(q):
     return _audit['rows']
 
 
+def name_code(name):
+    """주문품 명칭 맨 앞의 기준 단품코드 (예: 'CHN0020C-비-단종품생산' → CHN0020C). 앞의 [머리말]은 건너뛴다"""
+    m = re.match(r'\s*(?:\[[^\]]*\]\s*)?([A-Z][A-Z0-9]{3,})', (name or '').upper())
+    return m[1] if m else ''
+
+
+def pick_ref(r, master):
+    """창고 셋팅을 비교할 기준품: 제품명 앞 코드, 마스터에 없으면 단품마스터의 기준품코드. 같은 코드도 색상마다 생산지가 다를 수 있어 평택 생산 → 같은 색상 → 사용 중 → 가장 많은 셋팅 순"""
+    for code in (name_code(r['name']), r['baseCode']):
+        cols = master.get(code) if code and code != r['code'] else None
+        if not cols:
+            continue
+        key = lambda c: tuple((x['corp'], x['wIn'], x['wOut'], x['wMake'], x['vendor']) for x in cols[c])
+        n, sd = Counter(key(c) for c in cols), {c: next((x for x in cols[c] if x['corp'] == '시디즈'), {}) for c in cols}
+        best = max(sorted(cols), key=lambda c: (sd[c].get('wMake') == '시디즈평택', c == r['color'], sd[c].get('used') == '사용', n[key(c)]))
+        return {'code': code, 'color': best, 'corps': [{k: x[k] for k in ('corp', 'grp', 'wIn', 'wOut', 'wMake', 'vendor')} for x in cols[best]]}
+    return None
+
+
 def api_orders(q=None):
     """주문품 기준정보 점검: 사용·개발 중인 평택 생산 비관리주문품 전체 + 생산관리창의 출고예정(수주). 판정은 화면에서"""
-    rows = query(f"""SELECT t.단품코드 AS code, t.단품색상 AS color, t.단품명칭 AS name, t.사용구분 AS used, t.제품구분 AS grp, d.[비고(단품)] AS remark,
+    rows = query(f"""SELECT t.단품코드 AS code, t.단품색상 AS color, t.단품명칭 AS name, t.사용구분 AS used, t.제품구분 AS grp, d.회사 AS owner, d.[비고(단품)] AS remark,
           f.수출여부 AS export, CASE WHEN f.단품코드 IS NULL THEN 0 ELSE 1 END AS factor, p.q AS outQty, p.stock AS stock,
           d.기준품코드 AS baseCode, d.기준품색상 AS baseColor, CONVERT(char(10), d.최초주문일시, 23) AS firstOrder
         FROM {MASTER} t LEFT JOIN {ITEM} d ON d.단품코드=t.단품코드 AND d.단품색상=t.단품색상
@@ -174,14 +194,18 @@ def api_orders(q=None):
         ORDER BY t.단품코드, t.단품색상""", PLANT)
     got = {(r['code'], r['color']): {**r, 'corps': [], 'bad': [], 'nBom': 0} for r in rows}
     codes = sorted({c for c, _ in got})
+    master = {}   # 주문품과 기준품의 회사별 줄: {코드: {색상: [줄]}}
+    wide = sorted(set(codes) | {c for r in rows for c in (name_code(r['name']), r['baseCode']) if c})
+    for i in range(0, len(wide), 500):
+        part = wide[i:i + 500]
+        for r in query(f"""SELECT 단품코드 AS code, 단품색상 AS color, 회사 AS corp, 사용구분 AS used, 제품구분 AS grp, 입고창고 AS wIn, 출고창고 AS wOut, 생산지창고 AS wMake, 공급업체 AS vendor,
+              입고단가 AS pIn, 공장도가 AS pFac, 공장판매가 AS pSell FROM {MASTER} WHERE 단품코드 IN ({','.join('?' * len(part))}) ORDER BY 회사""", *part):
+            master.setdefault(r.pop('code'), {}).setdefault(r.pop('color'), []).append({x: float(v) if x[0] == 'p' and v is not None else v for x, v in r.items()})
+    for (c, k), r in got.items():
+        r['corps'], r['ref'] = master.get(c, {}).get(k, []), pick_ref(r, master)
     for i in range(0, len(codes), 500):
         part = codes[i:i + 500]
         marks = ','.join('?' * len(part))
-        for r in query(f"""SELECT 단품코드 AS code, 단품색상 AS color, 회사 AS corp, 제품구분 AS grp, 입고창고 AS wIn, 출고창고 AS wOut, 생산지창고 AS wMake, 공급업체 AS vendor,
-              입고단가 AS pIn, 공장도가 AS pFac, 공장판매가 AS pSell FROM {MASTER} WHERE 단품코드 IN ({marks}) ORDER BY 회사""", *part):
-            k = (r.pop('code'), r.pop('color'))
-            if k in got:
-                got[k]['corps'].append({x: float(v) if x[0] == 'p' and v is not None else v for x, v in r.items()})
         for r in query(f"""SELECT [단품(재공)코드] AS ic, [단품(재공)컬러] AS ik, COUNT(*) AS n FROM {COST} WHERE 사업장코드=? AND [단품(재공)코드] IN ({marks})
               GROUP BY [단품(재공)코드], [단품(재공)컬러]""", PLANT, *part):
             if (r['ic'], r['ik']) in got:

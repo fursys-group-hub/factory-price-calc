@@ -1400,11 +1400,7 @@ function renderCmpResult(){
 }
 
 /* ── 주문품 기준정보 점검 ──
-   창고 · 공급업체 기준은 퍼시스행 제품구분으로 정해진다 (평의자2상품 / 평택의자상품). [입고, 출고, 생산지, 공급업체] */
-const WH={
-  '평의자2상품':{'퍼시스':['안성물류센터','안성물류센터','시디즈평택','시디즈안성'],'시디즈':['시디즈평택','시디즈안성','시디즈평택','']},
-  '평택의자상품':{'퍼시스':['퍼시스양지','퍼시스양지','시디즈평택','시디즈평택'],'시디즈':['시디즈평택','시디즈평택','시디즈평택','']}
-};
+   창고 · 공급업체는 기준품(제품명 앞 단품코드, r.ref)의 같은 회사 줄과 비교한다. 고르는 순서는 server.py pick_ref */
 const WF=[['wIn','입고창고'],['wOut','출고창고'],['wMake','생산지창고'],['vendor','공급업체']],PF=[['pIn','입고단가'],['pFac','공장도가'],['pSell','공장판매가']];
 // 단품마스터 비고의 마지막 / 뒤가 영어면 수출 (예: STANBIC BANK /12KEN). 한글이 섞이면 내수 (예: 하나은행/영OPC). 링크 주소는 보지 않는다
 const isExp=t=>{t=(t||'').trim();if(!t.includes('/')||/^https?:/i.test(t))return false;const s=t.split('/').pop();return /[A-Za-z]/.test(s)&&!/[가-힣]/.test(s);};
@@ -1413,16 +1409,18 @@ let ords=null,of={q:'',scope:'order',st:'',open:''};
 function judge(r){
   const c={},want=isExp(r.remark),got=r.export==='1',corp=n=>r.corps.find(x=>x.corp===n);
   c.exp=!r.factor?{s:'bad',t:'FACTOR 미등록'}:want===got?{s:'ok',t:got?'수출':'내수'}:!(r.remark||'').includes('/')?{s:'chk',t:'수출 체크 (비고로 판단 못 함)'}:{s:'bad',t:want?'수출인데 체크 안 됨':'내수인데 수출 체크'};
-  const f=corp('퍼시스'),std=f&&WH[f.grp],diff=[];
-  if(std)for(const n of ['퍼시스','시디즈']){const x=corp(n);WF.forEach(([k,l],i)=>{const v=(x&&x[k]||'').trim();if(v!==std[n][i])diff.push({corp:n,k,l,v,w:std[n][i]});});}
-  c.wh=std?diff.length?{s:'bad',t:`${diff.length}곳 다름`,diff}:{s:'ok',t:f.grp}:{s:'chk',t:f?`기준 없음 (${f.grp||'제품구분 없음'})`:'퍼시스행 없음'};
+  const diff=[],g=x=>x&&/^평(의자2|택의자)상품$/.test(x.grp)?x.grp:'';
+  const need=needCorp(r),miss=need.filter(n=>!corp(n));
+  r.corps.forEach(x=>{const b=need.includes(x.corp)&&refCorp(r,x.corp);if(b)WF.forEach(([k,l])=>{const v=(x[k]||'').trim(),w=(b[k]||'').trim();if(v!==w)diff.push({corp:x.corp,l,v,w});});});
+  const g1=need.includes('퍼시스')&&g(corp('퍼시스')),g2=g(refCorp(r,'퍼시스'));   // 내수 기준품으로 만든 수출 주문품(또는 반대)은 창고가 다른 것이 맞을 수 있어 확인만
+  c.wh=miss.length?{s:'bad',t:miss.join(' · ')+'행 없음',diff}:!r.ref?{s:'chk',t:'기준품 못 찾음'}:!diff.length?{s:'ok',t:'기준품과 같음'}:g1&&g2&&g1!==g2?{s:'chk',t:'기준품과 구분 다름',diff}:{s:'bad',t:`${diff.length}곳 다름`,diff};
   const no=PF.filter(([k])=>!((corp('시디즈')||{})[k]>1)).map(([,l])=>l);
   c.price=no.length?{s:'bad',t:no.join(' · ')+' 없음'}:{s:'ok',t:'입력됨'};
   c.bom=!r.nBom?{s:'bad',t:'BOM 없음'}:r.bad.length?{s:'bad',t:`1원 · 계정대체 ${r.bad.length}개`}:{s:'ok',t:'이상 없음'};
   c.appr=!no.length?{s:'ok',t:'단가 반영됨'}:r.sentOn?{s:'chk',t:`승인 대기 (상신 ${r.sentOn.slice(5)})`}:{s:'bad',t:'상신 전'};   // 단가 문서: 상신은 수기 체크, 승인은 시디즈행 단가가 들어왔는지로 안다
   c.fix=r.bomOk?{s:'ok',t:'확인함'}:{s:'chk',t:'미확인'};
   // 완료를 누를 때의 값. 뒤에 하나라도 바뀌면 완료가 풀려 보인다
-  const sig=JSON.stringify([r.used,r.remark||'',r.factor,r.export||'',r.nBom,r.corps.filter(x=>x.corp==='퍼시스'||x.corp==='시디즈').map(x=>[x.corp,x.grp,...WF.map(([k])=>x[k]||''),...PF.map(([k])=>x[k]||0)]),r.bad.map(l=>[l.code,l.color,l.price,l.vendor||''])]);
+  const sig=JSON.stringify([r.used,r.remark||'',r.factor,r.export||'',r.nBom,r.owner||'',diff.map(d=>[d.corp,d.l,d.w]),r.corps.filter(x=>need.includes(x.corp)).map(x=>[x.corp,x.grp,...WF.map(([k])=>x[k]||''),...PF.map(([k])=>x[k]||0)]),r.bad.map(l=>[l.code,l.color,l.price,l.vendor||''])]);
   const bad=['exp','wh','price','bom'].filter(k=>c[k].s==='bad').length,changed=r.done&&r.sig!==sig;
   return{c,bad,sig,changed,done:r.done&&!changed};
 }
@@ -1430,6 +1428,9 @@ async function loadOrd(){
   $('viewOrd').innerHTML='<p class="note" id="ordMsg">주문품을 조회하는 중…</p>';
   try{ords=await api('orders');renderOrd();}catch(e){say('ordMsg',e.message,true);}
 }
+// 봐야 할 회사 줄: 단품마스터 회사구분이 시디즈면 시디즈행만, 퍼시스 · 일룸이면 그 회사행과 시디즈행
+const needCorp=r=>['퍼시스','일룸'].includes(r.owner)?[r.owner,'시디즈']:['시디즈'];
+const refCorp=(r,n)=>r.ref&&r.ref.corps.find(x=>x.corp===n);
 const chip=x=>`<span class="st ${x.s==='ok'?'add':x.s==='bad'?'del':x.s==='chk'?'chg':''}">${esc(x.t)}</span>`;
 function renderOrd(){
   if(!ords)return loadOrd();
@@ -1457,12 +1458,13 @@ function renderOrd(){
   if(cur&&$('orSave')){$('orSave').addEventListener('click',()=>saveOrd(cur));$('orLive').addEventListener('click',()=>liveOrd(cur.r));}
 }
 function ordDetail(r,j){
-  const f=r.corps.find(x=>x.corp==='퍼시스'),std=f&&WH[f.grp],won=v=>v>1?fmt(v):`<b class="up" style="min-width:0">${v==null?'없음':fmt(v)}</b>`;
-  const rows=[...r.corps].sort((a,b)=>(b.corp==='퍼시스')-(a.corp==='퍼시스')||(b.corp==='시디즈')-(a.corp==='시디즈')).map(x=>`<tr><td>${esc(x.corp)}</td><td>${esc(x.grp)}</td>${WF.map(([k],i)=>{const w=std&&std[x.corp]?std[x.corp][i]:null,v=(x[k]||'').trim();
-    return `<td>${w!==null&&v!==w?`<b class="up" style="min-width:0">${esc(v)||'빈칸'}</b><br><span class="note">기준 ${esc(w)||'빈칸'}</span>`:esc(v)||'-'}</td>`;}).join('')}${PF.map(([k])=>`<td class="r">${x.corp==='시디즈'?won(x[k]):x[k]==null?'-':fmt(x[k])}</td>`).join('')}</tr>`).join('');
-  return `<p style="margin-bottom:8px"><b>${esc(r.name)}</b> · 비고: ${esc(r.remark)||'없음'} → <b>${isExp(r.remark)?'수출':'내수'}</b> · FACTOR관리: ${!r.factor?'미등록':r.export==='1'?'수출 체크':'수출 체크 안 됨'}${r.baseCode?` · 기준품 ${esc(r.baseCode)}-${esc(r.baseColor)}`:''}</p>
+  const need=needCorp(r),miss=need.filter(n=>!r.corps.some(x=>x.corp===n)),won=v=>v>1?fmt(v):`<b class="up" style="min-width:0">${v==null?'없음':fmt(v)}</b>`;
+  const rows=r.corps.filter(x=>need.includes(x.corp)).sort((a,b)=>need.indexOf(a.corp)-need.indexOf(b.corp)).map(x=>`<tr><td>${esc(x.corp)}</td><td>${esc(x.grp)}${refCorp(r,x.corp)&&refCorp(r,x.corp).grp!==x.grp?`<br><span class="note">기준품 ${esc(refCorp(r,x.corp).grp)}</span>`:''}</td>${WF.map(([k])=>{const b=refCorp(r,x.corp),w=b?(b[k]||'').trim():null,v=(x[k]||'').trim();
+    return `<td>${w!==null&&v!==w?`<b class="up" style="min-width:0">${esc(v)||'빈칸'}</b><br><span class="note">기준품 ${esc(w)||'빈칸'}</span>`:esc(v)||'-'}</td>`;}).join('')}${PF.map(([k])=>`<td class="r">${x.corp==='시디즈'?won(x[k]):x[k]==null?'-':fmt(x[k])}</td>`).join('')}</tr>`).join('');
+  return `<p style="margin-bottom:8px"><b>${esc(r.name)}</b> · 회사구분 ${esc(r.owner)||'없음'} · 비고: ${esc(r.remark)||'없음'} → <b>${isExp(r.remark)?'수출':'내수'}</b> · FACTOR관리: ${!r.factor?'미등록':r.export==='1'?'수출 체크':'수출 체크 안 됨'}${r.ref?` · 창고 비교 기준품 <b>${esc(r.ref.code)}-${esc(r.ref.color)}</b>`:''}</p>
     <table class="item-tbl" style="margin-bottom:10px"><thead><tr><th>회사</th><th>제품구분</th>${[...WF,...PF].map(([,l])=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    ${std?'':'<p class="note" style="margin-bottom:8px">창고 기준은 퍼시스행이 평의자2상품 · 평택의자상품일 때만 있어요. 이 품목은 눈으로 확인해 주세요.</p>'}
+    ${miss.length?`<p class="note bad" style="margin-bottom:8px">사별단품마스터에 ${miss.join(' · ')}행이 없어요 (회사구분 ${esc(r.owner)})</p>`:''}
+    ${r.ref?'':'<p class="note" style="margin-bottom:8px">제품명 앞에서 기준 단품코드를 찾지 못했어요. 창고는 눈으로 확인해 주세요.</p>'}
     ${r.bad.length?warnTable([{code:r.code,color:r.color,warn:r.bad.map(l=>({...l,why:badPrice(l)}))}]):`<p class="note" style="margin-bottom:8px">${r.nBom?'원가 BOM에 1원 · 계정대체 자재가 없어요 (무상사급 안의 자재는 원가 BOM에 없어 보지 못해요)':'원가 BOM이 없어요. ERP에 BOM을 등록했는지 확인해 주세요'}</p>`}
     <div class="bar" style="margin-top:10px"><button class="btn" id="orLive">ERP 재공 확정 조회</button><span class="note" id="orLiveMsg">제품의 BOM 구성확정은 ERP 통합BOM관리에서 보고 아래에 체크해 주세요</span></div>
     ${mode==='db'?`<div class="bar"><label><input type="checkbox" id="orBom" ${r.bomOk?'checked':''}> BOM 구성확정 확인함</label><label><input type="checkbox" id="orSent" ${r.sentOn?'checked':''}> 단가 문서 상신함</label><label><input type="checkbox" id="orDone" ${j.done?'checked':''}> 점검 완료</label>
@@ -1485,8 +1487,8 @@ async function liveOrd(r){
   if($('orLive'))$('orLive').disabled=false;
 }
 function ordCsv(list){
-  const cell=v=>`"${String(v==null?'':v).replace(/"/g,'""')}"`,out=[['단품코드','색상','명칭','사용구분','비고','출고예정','수출 여부','창고 · 공급업체','창고 다른 곳','시디즈행 단가','1원 · 계정대체','해당 자재','BOM 구성확정','단가 결재','단가 문서 상신일','점검','메모']];
-  list.forEach(({r,j})=>out.push([r.code,r.color,r.name,r.used,r.remark,r.outQty||0,j.c.exp.t,j.c.wh.t,(j.c.wh.diff||[]).map(d=>`${d.corp} ${d.l}: ${d.v||'빈칸'} → ${d.w||'빈칸'}`).join(' / '),j.c.price.t,j.c.bom.t,r.bad.map(l=>`${l.code} ${l.color||''} ${badPrice(l)}`).join(' / '),j.c.fix.t,j.c.appr.t,r.sentOn,j.done?'완료':j.changed?'완료 뒤 값이 바뀜':'점검 전',r.memo]));
+  const cell=v=>`"${String(v==null?'':v).replace(/"/g,'""')}"`,out=[['단품코드','색상','명칭','사용구분','비고','출고예정','수출 여부','창고 비교 기준품','창고 · 공급업체','창고 다른 곳','시디즈행 단가','1원 · 계정대체','해당 자재','BOM 구성확정','단가 결재','단가 문서 상신일','점검','메모']];
+  list.forEach(({r,j})=>out.push([r.code,r.color,r.name,r.used,r.remark,r.outQty||0,j.c.exp.t,r.ref?`${r.ref.code}-${r.ref.color}`:'',j.c.wh.t,(j.c.wh.diff||[]).map(d=>`${d.corp} ${d.l}: ${d.v||'빈칸'} → ${d.w||'빈칸'}`).join(' / '),j.c.price.t,j.c.bom.t,r.bad.map(l=>`${l.code} ${l.color||''} ${badPrice(l)}`).join(' / '),j.c.fix.t,j.c.appr.t,r.sentOn,j.done?'완료':j.changed?'완료 뒤 값이 바뀜':'점검 전',r.memo]));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+out.map(x=>x.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));a.download=`주문품_기준정보_점검_${new Date().toLocaleDateString('sv')}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
 
@@ -1525,7 +1527,7 @@ const MENU=[
      tip:'일반 생산관리창에 출고예정이 있는 비관리주문품을 모아 수출 여부 · 창고 · 단가 · 1원 자재를 자동으로 점검해요. 빨간색이 고칠 것이에요.',
      help:['목록은 일반 생산관리창의 출고예정이 있는 비관리주문품이에요 (한 달쯤 뒤 납기까지, 단종 제외). 아직 안 나온 코드는 [사용 · 개발 코드 전체]로 바꿔 찾아요.',
        '수출 여부: 단품마스터 비고의 마지막 / 뒤가 영어면 수출(예: STANBIC BANK /12KEN), 한글이 있으면 내수(예: 하나은행/영OPC)로 보고 FACTOR관리의 수출여부 체크와 비교해요. 비고에 / 가 없는데 수출로 체크된 것은 확인 표시만 해요.',
-       '창고 · 공급업체: 퍼시스행이 평의자2상품인지 평택의자상품인지에 따라 정해진 창고와 비교해요. 그 밖의 구분은 [기준 없음]으로 나와요.',
+       '창고 · 공급업체: 제품명 앞의 단품코드(예: CHN0020C-단종품 생산 → CHN0020C)를 기준품으로 보고, 회사별 입고 · 출고 · 생산지 창고와 공급업체가 같은지 비교해요. 단품마스터 회사구분이 시디즈면 시디즈행만, 퍼시스 · 일룸이면 그 회사행과 시디즈행을 봐요 (행이 없어도 표시). 색상은 평택 생산 중 같은 색상을 먼저 골라요. 평의자2상품과 평택의자상품처럼 구분이 다르면 [기준품과 구분 다름]으로 확인 표시만 해요.',
        '시디즈행 단가: 시디즈행의 입고단가 · 공장도가 · 공장판매가가 비었거나 1원 이하면 표시해요.',
        '1원 · 계정대체: BOM을 풀어 단가가 1원 이하이거나 거래처가 계정대체인 자재를 찾아요. BOM이 없는 품목도 여기에 나와요.',
        'BOM 구성확정은 자동으로 가져올 수 없어요. ERP 통합BOM관리에서 보고 [열기] → [BOM 구성확정 확인함]에 체크해요. [ERP 재공 확정 조회]로 재공의 확정 여부는 볼 수 있어요.',
