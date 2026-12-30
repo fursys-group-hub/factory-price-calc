@@ -282,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/upload', '/api/quotes', '/api/file', '/api/check', '/api/plan', '/api/wip') or MODE != 'db':
+        if path not in ('/api/upload', '/api/quotes', '/api/file', '/api/check', '/api/plan', '/api/wip', '/api/autodone') or MODE != 'db':
             return self.send(404, b'{"error":"not found"}', 'application/json')
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -294,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/plan':
                 return self.reply(200, store.save_plan(parse_qs(urlparse(self.path).query).get('name', [''])[0], raw, user))
             body = json.loads(raw or b'{}')
+            if path == '/api/autodone':
+                return self.reply(200, store.save_auto(body))
             if path == '/api/wip':
                 return self.reply(200, store.save_wip(need(body, 'code'), need(body, 'color'), api_livebom(body, user)))
             status, out = 200, (store.upload(body) if path == '/api/upload' else store.save_check(body, user) if path == '/api/check' else store.save_quote(body, user))

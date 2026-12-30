@@ -123,6 +123,36 @@ def api_audit(q, need):
 def _checks_table(cn):
     cn.execute("""CREATE TABLE IF NOT EXISTS fp_checks (code text, color text, bom_ok boolean NOT NULL DEFAULT false, done boolean NOT NULL DEFAULT false,
         sent_on text, memo text, sig text, saved_by text, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (code, color))""")
+    cn.execute("ALTER TABLE fp_checks ADD COLUMN IF NOT EXISTS done_on text, ADD COLUMN IF NOT EXISTS auto boolean NOT NULL DEFAULT false")   # 완료한 날 · 이상 없어 자동 완료인가
+
+
+TODAY = "to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')"
+
+
+# ── 수주 이력: 출고가 끝나면 생산관리창에서 사라지므로, 매일 원가를 올릴 때 수주된 주문품을 쌓아 둔다 ──
+def _log_table(cn):
+    cn.execute("""CREATE TABLE IF NOT EXISTS fp_ordlog (code text, color text, first_on text NOT NULL, last_on text NOT NULL, qtys jsonb NOT NULL,
+        body text NOT NULL, red boolean, PRIMARY KEY (code, color))""")   # qtys = [[날짜, 출고예정], …] 수량이 바뀐 날만, 빠진 날은 0. body = 마지막 수주 때의 기준정보, red = 마지막으로 본 BOM 미확정 여부
+
+
+def log_orders(cn):
+    _log_table(cn)
+    _plan_table(cn)
+    day = cn.execute(f'SELECT {TODAY}').fetchone()[0]
+    now = {(c, k): (q, b) for c, k, q, b in cn.execute('SELECT code, color, out_qty, body FROM fp_orders WHERE out_qty > 0')}
+    if not now:   # 생산관리창 자료가 비어 온 날은 모두 출고된 것으로 잘못 적지 않는다
+        return
+    red = (cn.execute('SELECT red FROM fp_plan').fetchone() or ({},))[0]
+    old = {(c, k): q for c, k, q in cn.execute('SELECT code, color, qtys FROM fp_ordlog')}
+    for key, (q, body) in now.items():
+        qtys = [x for x in old.get(key, []) if x[0] != day]
+        if not qtys or qtys[-1][1] != q:
+            qtys.append([day, q])
+        cn.execute("""INSERT INTO fp_ordlog VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (code, color) DO UPDATE
+            SET last_on=excluded.last_on, qtys=excluded.qtys, body=excluded.body, red=coalesce(excluded.red, fp_ordlog.red)""", (*key, day, day, Jsonb(qtys), body, red.get('|'.join(key))))
+    for key, qtys in old.items():
+        if key not in now and qtys[-1][1]:
+            cn.execute('UPDATE fp_ordlog SET qtys=%s WHERE code=%s AND color=%s', (Jsonb([x for x in qtys if x[0] != day] + [[day, 0]]), *key))
 
 
 # ── BOM 구성확정: 일반 생산관리창 엑셀(grd_list00_*.xls)에서 품목코드 칸이 붉은색이면 미확정. 데이터링크에는 이 값이 없어 파일로 받는다 ──
@@ -165,6 +195,8 @@ def save_plan(name, raw, user):
             raise ValueError(f'더 새로운 파일({old[0]})이 이미 올라가 있어요. 고른 파일은 {at} 것이에요')
         cn.execute("""INSERT INTO fp_plan (at, red, saved_by) VALUES (%s, %s, %s)
             ON CONFLICT (id) DO UPDATE SET at=excluded.at, red=excluded.red, saved_by=excluded.saved_by, saved_at=now()""", (at, Jsonb(red), user))
+        _log_table(cn)
+        cn.execute("UPDATE fp_ordlog SET red=(%s::jsonb->>(code || '|' || color))::boolean WHERE %s::jsonb ? (code || '|' || color)", (Jsonb(red), Jsonb(red)))
     return {'ok': True, 'at': at, 'n': len(red), 'red': sum(red.values())}
 
 
@@ -191,12 +223,23 @@ def api_orders(q, need):
         _checks_table(cn)
         _plan_table(cn)
         _wip_table(cn)
+        _log_table(cn)
         at, red = cn.execute('SELECT at, red FROM fp_plan').fetchone() or (None, {})
-    # bomRed: 생산관리창 파일에서 붉은색인가. 파일에 없는 품목은 None
-    return [{**json.loads(r.pop('body')), **r, 'planAt': at, 'bomRed': red.get(f"{r['code']}|{r['color']}")} for r in rows("""SELECT o.code, o.color, o.body, coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done, c.sent_on AS "sentOn", c.memo, c.sig,
+    # 지금 목록 + 지난 수주 가운데 단종 등으로 목록에서 빠진 것(마지막 수주 때 내용)
+    got = rows("""SELECT o.code, o.color, o.body, l.first_on AS "firstOn", l.last_on AS "lastOn", l.qtys, l.red AS "lastRed", coalesce(c.bom_ok, false) AS "bomOk", coalesce(c.done, false) AS done,
+        coalesce(c.auto, false) AS auto, coalesce(c.done_on, to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')) AS "doneOn", c.sent_on AS "sentOn", c.memo, c.sig,
         c.saved_by AS "savedBy", to_char(c.saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "savedAt",
-        w.n AS "wipN", w.unfixed AS "wipOpen", to_char(w.at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "wipAt"
-        FROM fp_orders o LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color LEFT JOIN fp_wip w ON w.code=o.code AND w.color=o.color ORDER BY o.code, o.color""")]
+        w.n AS "wipN", w.unfixed AS "wipOpen", to_char(w.at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') AS "wipAt", o.gone
+        FROM (SELECT code, color, body, false AS gone FROM fp_orders
+              UNION ALL SELECT code, color, body, true FROM fp_ordlog g WHERE NOT EXISTS (SELECT 1 FROM fp_orders x WHERE x.code=g.code AND x.color=g.color)) o
+        LEFT JOIN fp_ordlog l ON l.code=o.code AND l.color=o.color LEFT JOIN fp_checks c ON c.code=o.code AND c.color=o.color
+        LEFT JOIN fp_wip w ON w.code=o.code AND w.color=o.color ORDER BY o.code, o.color""")
+    out = []
+    for r in got:
+        gone, last = r.pop('gone'), r.pop('lastRed')
+        # bomRed: 생산관리창 파일에서 붉은색인가. 지금 파일에 없으면 마지막으로 본 값, 본 적 없으면 None
+        out.append({**json.loads(r.pop('body')), **r, **({'outQty': None} if gone else {}), 'planAt': at, 'bomRed': red.get(f"{r['code']}|{r['color']}", last)})
+    return out
 
 
 def save_check(body, user):
@@ -205,11 +248,26 @@ def save_check(body, user):
         raise ValueError('단품코드와 색상을 확인해 주세요')
     with connect() as cn:
         _checks_table(cn)
-        at = cn.execute("""INSERT INTO fp_checks (code, color, bom_ok, done, sent_on, memo, sig, saved_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (code, color) DO UPDATE SET bom_ok=excluded.bom_ok, done=excluded.done, sent_on=excluded.sent_on, memo=excluded.memo, sig=excluded.sig, saved_by=excluded.saved_by, saved_at=now()
-            RETURNING to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')""",
-                        (code, color, bool(body.get('bomOk')), bool(body.get('done')), str(body.get('sentOn') or '')[:10] or None, str(body.get('memo') or '')[:500], str(body.get('sig') or '')[:5000], user)).fetchone()[0]
-    return {'ok': True, 'savedAt': at, 'savedBy': user}
+        at, auto, on = cn.execute(f"""INSERT INTO fp_checks (code, color, bom_ok, done, sent_on, memo, sig, saved_by, done_on) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, {TODAY})
+            ON CONFLICT (code, color) DO UPDATE SET bom_ok=excluded.bom_ok, done=excluded.done, sent_on=excluded.sent_on, memo=excluded.memo, sig=excluded.sig, saved_by=excluded.saved_by, saved_at=now(),
+              auto=excluded.done AND fp_checks.done AND fp_checks.auto AND fp_checks.sig=excluded.sig,
+              done_on=CASE WHEN fp_checks.done AND fp_checks.sig=excluded.sig THEN fp_checks.done_on ELSE excluded.done_on END
+            RETURNING to_char(saved_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI'), auto, done_on""",
+                        (code, color, bool(body.get('bomOk')), bool(body.get('done')), str(body.get('sentOn') or '')[:10] or None, str(body.get('memo') or '')[:500], str(body.get('sig') or '')[:5000], user)).fetchone()
+    return {'ok': True, 'savedAt': at, 'savedBy': user, 'auto': auto, 'doneOn': on}
+
+
+def save_auto(body):
+    """이상 없는 품목을 완료로 남긴다 (판정은 화면). 이미 완료면 값(sig)만 새로 하고 완료한 날 · 메모 · 저장한 사람은 그대로"""
+    got = [(str(r['code']), str(r['color']), str(r['sig'])[:5000]) for r in body.get('rows') or []]
+    with connect() as cn:
+        _checks_table(cn)
+        day = cn.execute(f'SELECT {TODAY}').fetchone()[0]
+        for r in got:
+            cn.execute("""INSERT INTO fp_checks (code, color, done, auto, sig, done_on) VALUES (%s, %s, true, true, %s, %s)
+                ON CONFLICT (code, color) DO UPDATE SET done=true, sig=excluded.sig, auto=NOT fp_checks.done OR fp_checks.auto,
+                  done_on=CASE WHEN fp_checks.done THEN fp_checks.done_on ELSE excluded.done_on END""", (*r, day))
+    return {'ok': True, 'n': len(got), 'doneOn': day}
 
 
 def info():
@@ -257,6 +315,8 @@ def upload(body):
         cn.execute(f"ALTER TABLE {new} RENAME TO {table}")
         for i, c in enumerate(idx):
             cn.execute(f"CREATE INDEX {table}_i{i} ON {table} ({c})")
+        if kind == 'orders':
+            log_orders(cn)
         cn.execute("""CREATE TABLE IF NOT EXISTS fp_meta (kind text PRIMARY KEY, n int, loaded_at text, uploaded_at timestamptz)""")
         cn.execute("""INSERT INTO fp_meta VALUES (%s, %s, %s, now()) ON CONFLICT (kind)
             DO UPDATE SET n=excluded.n, loaded_at=coalesce(excluded.loaded_at, fp_meta.loaded_at), uploaded_at=now()""", (kind, n, loaded))
