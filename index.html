@@ -1356,7 +1356,7 @@ function renderCmpResult(){
     <div class="tbl-wrap" style="margin-top:0"><table><thead><tr><th>변경</th><th>구분</th><th>자재코드</th><th>색상</th><th>자재명</th><th>기준 금액</th><th>수량</th><th>단가</th><th>수정 후 금액</th><th>차이</th><th></th></tr></thead><tbody>
     ${shown.map(x=>{const l=x.a||x.b;return`<tr class="${x.a?'':'gone'}"><td><span class="st ${ST[x.st]}">${x.st}</span></td><td>${l.kind==='labor'?'가공비':'자재비'}</td><td>${was(x,'code')}${esc(l.code)}</td>
       <td>${x.st==='색상 변경'?`${esc(x.b.color)} → ${esc(x.a.color)}`:was(x,'color')+esc(l.color)}</td><td class="l" title="${esc((x.st==='교체'?x.b.name+' → ':'')+l.name)}">${was(x,'name')}${esc(l.name)}${instead(x)}</td><td class="r">${x.b?fmt(x.b.amount):'-'}</td>
-      <td class="r">${x.a?(l.kind==='labor'?+l.qty.toFixed(3):`<input class="cell-i" data-k="${esc(l.key)}" data-f="qty" value="${+l.qty.toFixed(4)}" aria-label="수량">`):'-'}</td>
+      <td class="r">${x.a?(l.kind==='labor'&&!l.qty?0:`<input class="cell-i" data-k="${esc(l.key)}" data-f="qty" value="${+l.qty.toFixed(4)}" aria-label="수량">`):'-'}</td>
       <td class="r">${x.a?`<input class="cell-i" data-k="${esc(l.key)}" data-f="price" value="${+l.price.toFixed(2)}" aria-label="단가">`:'-'}</td>
       <td class="r">${x.a?fmt(x.a.amount):'-'}</td><td class="r">${signed(x.delta)}</td>
       <td>${x.a?`<button class="x" data-rm="${esc(l.key)}">빼기</button>${l.kind!=='labor'?` <button class="x" data-rep="${esc(l.key)}" title="이 자재를 빼고, 같은 수량으로 넣을 자재(코드 또는 신규 자재)를 받아요">교체</button>`:''}${l.kind==='labor'?` <button class="x" data-wip="${esc(l.key)}" title="이 재공의 BOM(자재·가공비)을 소요량만큼 함께 빼요">재공째 빼기</button>`:''}`:`<button class="x" data-undo="${esc(l.key)}">되살리기</button>`}</td></tr>`;}).join('')||'<tr><td colspan="11">기준품과 같은 BOM이에요</td></tr>'}
@@ -1385,9 +1385,12 @@ function renderCmpResult(){
   if(cmp.repl)say('mMsg',`${cmp.repl.label} 대신 넣을 자재를 코드로 [추가]하거나 신규 자재로 넣어 주세요 (수량 ${+cmp.repl.qty.toFixed(4)})`);
   $('toCalc').addEventListener('click',()=>{addRow({code:cmp.after.code,color:cmp.after.color,name:cmp.after.name||'',...at,isOrder:true});setView('calc');});
   out.querySelectorAll('.cell-i').forEach(i=>i.addEventListener('change',()=>{
-    const l=cmp.after.lines.find(x=>x.key===i.dataset.k),b0=cmp.base.lines.find(x=>x.key===l.key);l[i.dataset.f]=Math.max(0,pn(i.value));
+    const l=cmp.after.lines.find(x=>x.key===i.dataset.k),b0=cmp.base.lines.find(x=>x.key===l.key),wipQ=l.kind==='labor'&&i.dataset.f==='qty',v=Math.max(0,pn(i.value));
+    if(wipQ&&!v){renderCmpResult();return say('mMsg','가공비 수량은 0으로 둘 수 없어요. 빼려면 [빼기]를 눌러 주세요',true);}   // 수량 0 = 조립 라인 가공비로 계산돼 금액이 남는다
+    l[i.dataset.f]=v;
     if(b0&&b0.noPrice&&i.dataset.f==='price'){b0.price=l.price;b0.amount=(b0.qty||1)*l.price;}   // 현재 BOM에서 온 단가 없는 자재는 기준품에도 같은 단가
     l.amount=l.kind==='labor'?(l.qty||1)*l.price:l.qty*l.price;cmp.after.edited=true;renderCmpResult();
+    if(wipQ)say('mMsg',`${l.code} 가공비만 ×${+l.qty.toFixed(4)}로 바꿨어요. 이 재공의 자재 수량은 자재 줄에서 따로 맞춰 주세요`);
   }));
   out.querySelectorAll('[data-rep]').forEach(b=>b.addEventListener('click',()=>{const l=cmp.after.lines.find(x=>x.key===b.dataset.rep);
     cmp.after.lines=cmp.after.lines.filter(x=>x!==l);cmp.repl={qty:l.qty,label:l.name||l.code,key:l.from||l.key};cmp.after.edited=true;renderCmpResult();$('mCode').focus();}));
@@ -1576,7 +1579,7 @@ const MENU=[
      help:['위에서 요율 브랜드(시디즈 / 관계사)를 고르고 의뢰번호 · 의뢰내용 · 수출/내수를 넣어요. 기준품은 시디즈 = 시디즈제품, 관계사 = 사무의자 · 일룸의자제품에서 골라요. 다른 구분의 품목을 기준품으로 쓸 때(예: 퍼시스 품목을 시디즈에서 주문품으로 진행)는 [복합 주문품]에 체크해요 — 기준품은 구분 없이, 요율은 고른 브랜드로 계산해요.',
        '기준품 칸에 단품코드 앞 몇 글자만 치면 아래에 코드 · 색상 목록이 나와요. 골라서 누르면(↑↓ · Enter도 돼요) 기준품 BOM이 그대로 복사돼요.',
        '공판가와 BOM을 다른 품목에서 가져올 때(관계사 내수): 기준품에 공판가를 쓸 코드를 먼저 불러오고, [주문품 BOM]에 원하는 BOM의 코드를 불러와요 (오래된 단종품도 돼요). 내수 단가 = (기준품 등록 공장판매가 + 두 BOM의 자재비 · 가공비 차액) × 1.05로 계산돼요.',
-       '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요.',
+       '뺄 자재는 [빼기], 재공을 통째로 뺄 때는 가공비 줄의 [재공째 빼기]를 눌러요 (재공 BOM의 자재 · 가공비를 소요량만큼 함께 빼요). 수량 · 단가는 칸에서 바로 고쳐요. 재공 수량을 바꿀 때는 가공비 줄과 자재 줄의 수량을 각각 고쳐요.',
        '더할 것은 [자재 추가]에 코드를 넣어요. 구매 자재는 주거래처 확정 단가, 가공비 코드는 원가 BOM의 가공단가, 재공 코드는 재공 BOM 전체가 들어가요.',
        '시디즈 = 수출 · 내수 모두 바뀐 원가로 공장판매가를 다시 계산해 +5%. 관계사 = 수출은 같고, 내수는 (기준품 현재 공장판매가 + 자재비 변동 + 가공비 변동) × 1.05. CU+ 견적을 붙여넣으면 고른 구분의 단가와 비교해요.',
        'ERP에 없는 신규 자재는 [신규 자재]에 명칭 · 견적 단가 · 수량을 넣어요. 자재를 바꿀 때는 그 줄의 [교체]를 누르고 새 자재(코드 또는 신규 자재)를 넣으면 같은 수량으로 들어가고, 빠진 자재와 새 자재가 한 줄로 묶여 보여요. 따로 빼고 추가했다면 추가한 자재 아래 칸에서 어느 자재 대신인지 고르면 묶여요.',
